@@ -53,7 +53,7 @@ import kotlin.math.roundToInt
 @Composable
 fun Heading(text: String, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
-    Text(if (p.retro) "> ${text.uppercase()}" else text, modifier = modifier.padding(top = 6.dp, bottom = 2.dp),
+    Text(p.heading(text), modifier = modifier.padding(top = 6.dp, bottom = 2.dp),
         style = MaterialTheme.typography.titleSmall, color = p.text)
 }
 
@@ -68,11 +68,11 @@ fun Section(title: String, modifier: Modifier = Modifier, content: @Composable C
     val p = LocalPalette.current
     Column(
         modifier.fillMaxWidth()
-            .border(BorderStroke(1.dp, if (p.retro) p.dim else p.faint), if (p.retro) RoundedCornerShape(0) else RoundedCornerShape(10.dp))
+            .border(BorderStroke(1.dp, if (p.retro) p.dim else p.faint), if (p.square) RoundedCornerShape(0) else RoundedCornerShape(10.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(if (p.retro) "[ ${title.uppercase()} ]" else title, style = MaterialTheme.typography.titleSmall, color = p.text)
+        Text(p.group(title), style = MaterialTheme.typography.titleSmall, color = p.text)
         content()
     }
 }
@@ -125,7 +125,7 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
             contentColor = if (p.retro || danger) p.bg else Color.White,
             disabledContainerColor = p.faint, disabledContentColor = p.dim,
         ),
-        shape = if (p.retro) RoundedCornerShape(0) else RoundedCornerShape(10.dp),
+        shape = if (p.square) RoundedCornerShape(0) else RoundedCornerShape(10.dp),
     ) { Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
@@ -136,7 +136,7 @@ fun GhostButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
         onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 44.dp),
         border = BorderStroke(1.dp, if (enabled) p.dim else p.faint),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = p.text, disabledContentColor = p.faint),
-        shape = if (p.retro) RoundedCornerShape(0) else RoundedCornerShape(10.dp),
+        shape = if (p.square) RoundedCornerShape(0) else RoundedCornerShape(10.dp),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
     ) { Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
 }
@@ -164,7 +164,7 @@ fun <T> Chooser(label: String?, options: List<Pair<String, T>>, value: T, onChan
         Box {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                    .background(p.field).border(1.dp, p.faint, if (p.retro) RoundedCornerShape(0) else RoundedCornerShape(8.dp))
+                    .background(p.field).border(1.dp, p.faint, if (p.square) RoundedCornerShape(0) else RoundedCornerShape(8.dp))
                     .clickable { open = true }.padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -217,7 +217,7 @@ fun GooseDialog(d: Dialog, onDismiss: () -> Unit) {
         title = { Text(d.title, style = MaterialTheme.typography.titleMedium, color = p.text) },
         text = { Text(d.message, style = MaterialTheme.typography.bodyMedium, color = p.text) },
         containerColor = p.panel,
-        shape = if (p.retro) RoundedCornerShape(0) else RoundedCornerShape(16.dp),
+        shape = if (p.square) RoundedCornerShape(0) else RoundedCornerShape(16.dp),
     )
 }
 

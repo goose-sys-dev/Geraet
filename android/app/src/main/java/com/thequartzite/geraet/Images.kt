@@ -60,12 +60,15 @@ import java.util.Date
 import java.util.Locale
 import kotlin.random.Random
 
-class GenImage(val bytes: ByteArray, val bitmap: ImageBitmap?, val seed: Long, var uri: Uri? = null)
+class GenImage(val bytes: ByteArray, val bitmap: ImageBitmap?, val seed: Long, var uri: Uri? = null, val secs: Double = 0.0)
+
+fun fmtSecs(t: Double): String = if (t < 60) "%.1f s".format(t) else "%d:%04.1f".format((t / 60).toInt(), t % 60)
 
 class Batch(val id: Int, val size: Int, val meta: String, val estimate: String) {
     val images = mutableStateListOf<GenImage>()
     var selected by mutableIntStateOf(0)
     var costText by mutableStateOf("")
+    var secs by mutableStateOf(0.0)
 }
 
 class CharRow(prompt: String = "", uc: String = "") {
@@ -120,6 +123,14 @@ class ImagesState(private val app: AppState) {
     var current by mutableStateOf<Batch?>(null)
     var staticKey by mutableIntStateOf(0)
     var viewerGoose by mutableStateOf(GooseState.IDLE)
+    var waiting by mutableStateOf(false)
+    var clock by mutableStateOf("")
+    var imgClock by mutableStateOf("")
+    private var t0 = 0L
+    private var tImg = 0L
+    private var ticker: Job? = null
+
+    private fun setWaiting(on: Boolean) { waiting = on; app.busy("image_wait", on) }
     private var nextId = 1
 
     fun local() = Comfy.isLocal(model)
@@ -225,6 +236,17 @@ class ImagesState(private val app: AppState) {
         val batch = Batch(nextId++, count, meta, est.label)
         val anlasBefore = if (isLocal) null else app.account?.anlas
         running = true; cancelled = false
+        t0 = System.currentTimeMillis(); tImg = t0
+        setWaiting(true)
+        ticker?.cancel()
+        ticker = app.scope.launch {
+            while (true) {
+                val now = System.currentTimeMillis()
+                imgClock = fmtSecs((now - tImg) / 1000.0)
+                clock = imgClock + if (count > 1) " · batch " + fmtSecs((now - t0) / 1000.0) else ""
+                delay(100)
+            }
+        }
         stepText = if (isLocal) "Waiting for ComfyUI…" else "Waiting for NovelAI…"; stepFrac = 0f
         app.busy("image", true)
         if (current == null) viewerGoose = GooseState.WORK
@@ -250,7 +272,7 @@ class ImagesState(private val app: AppState) {
                             Comfy.run(urlNow, wf, { cancelled }, { bytes, step, total ->
                                 val bmp = Storage.imageBitmap(bytes)
                                 app.scope.launch {
-                                    if (bmp != null) preview = bmp
+                                    if (bmp != null) { preview = bmp; setWaiting(false) }
                                     stepFrac = step.toFloat() / maxOf(1, total)
                                     stepText = (if (n > 1) "Image ${i + 1} of $n · " else "") + "Step $step / $total"
                                 }
@@ -275,7 +297,7 @@ class ImagesState(private val app: AppState) {
                                 NovelAI.generate(token, pl, liveNow, { cancelled }) { bytes, step, total ->
                                     val bmp = Storage.imageBitmap(bytes)
                                     app.scope.launch {
-                                        if (bmp != null) preview = bmp
+                                        if (bmp != null) { preview = bmp; setWaiting(false) }
                                         stepFrac = step.toFloat() / maxOf(1, total)
                                         stepText = (if (n > 1) "Image ${i + 1} of $n · " else "") + "Step $step / $total"
                                     }
@@ -315,13 +337,18 @@ class ImagesState(private val app: AppState) {
                 app.error("Image generation failed", if (e is ApiError) e.message ?: "" else "${e.javaClass.simpleName}: ${e.message}")
             } finally {
                 running = false; preview = null
+                ticker?.cancel(); setWaiting(false)
+                batch.secs = (System.currentTimeMillis() - t0) / 1000.0
                 app.busy("image", false)
             }
         }
     }
 
     private suspend fun addResult(batch: Batch, bytes: ByteArray, sd: Long, i: Int, n: Int) {
-        val gi = GenImage(bytes, Storage.imageBitmap(bytes), sd)
+        val now = System.currentTimeMillis()
+        val gi = GenImage(bytes, Storage.imageBitmap(bytes), sd, secs = (now - tImg) / 1000.0)
+        tImg = now
+        if (i + 1 < n) setWaiting(true)
         if (autosave) gi.uri = withContext(Dispatchers.IO) {
             Storage.saveImage(app.context, bytes, SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + "_$sd")
         }
@@ -371,7 +398,7 @@ fun ImagesScreen(app: AppState, wide: Boolean) {
             }
             Column(Modifier.weight(1f).fillMaxHeight().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ImageViewer(shown, Modifier.weight(1f).fillMaxWidth(), zoomable = true, staticKey = s.staticKey,
-                    playStatic = app.crtStatic) { EmptyViewer("Your images will appear here.\nWrite a prompt and press Generate.", s.viewerGoose) }
+                    playStatic = app.crtStatic) { EmptyViewer("Your images will appear here.\nWrite a prompt and press Generate.", if (s.waiting) GooseState.PECK else s.viewerGoose) }
                 ResultPanel(app, s)
             }
         }
@@ -383,7 +410,7 @@ fun ImagesScreen(app: AppState, wide: Boolean) {
                     if (shown != null) (shown.width.toFloat() / shown.height).coerceIn(0.5f, 1.6f) else 1f),
                     zoomable = false, staticKey = s.staticKey, playStatic = app.crtStatic,
                     onTap = { if (shown != null) fullscreen = true }) {
-                    EmptyViewer("Your images will appear here.\nWrite a prompt and press Generate.", s.viewerGoose)
+                    EmptyViewer("Your images will appear here.\nWrite a prompt and press Generate.", if (s.waiting) GooseState.PECK else s.viewerGoose)
                 }
                 if (shown != null) Dim("Tap the image to view full screen and pinch to zoom.")
                 ResultPanel(app, s)
@@ -398,18 +425,26 @@ private fun infoLine(s: ImagesState): String {
     val b = s.current ?: return ""
     val im = b.images.getOrNull(b.selected) ?: return ""
     val pos = if (b.images.size > 1) "Image ${b.selected + 1} of ${b.images.size} · " else ""
-    return pos + "Seed ${im.seed} · ${b.meta}" + (if (b.costText.isNotEmpty()) " · ${b.costText}" else "")
+    val took = if (im.secs > 0) " · took " + fmtSecs(im.secs) + (if (b.images.size > 1 && b.secs > 0) " (batch " + fmtSecs(b.secs) + ")" else "") else ""
+    return pos + "Seed ${im.seed} · ${b.meta}$took" + (if (b.costText.isNotEmpty()) " · ${b.costText}" else "")
 }
 
 @Composable
 private fun ResultPanel(app: AppState, s: ImagesState) {
     val p = LocalPalette.current
     val ctx = app.context
+    if (s.running && s.waiting && (s.current != null)) {
+        Row(Modifier.fillMaxWidth().background(p.panel).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Goose(GooseState.PECK, 48.dp, p.panel)
+            HGap(8)
+            Dim("Waiting for the next image… " + s.imgClock)
+        }
+    }
     if (s.running) {
         Column {
             LinearProgressIndicator(progress = { s.stepFrac }, Modifier.fillMaxWidth().height(10.dp),
                 color = if (p.retro) p.text else p.accent, trackColor = p.faint)
-            Dim(s.stepText)
+            Dim(s.stepText + if (s.clock.isNotEmpty()) "  ·  " + s.clock else "")
         }
     }
     val im = s.currentImage()
@@ -429,6 +464,17 @@ private fun ResultPanel(app: AppState, s: ImagesState) {
                     if (!s.local()) DropdownMenuItem({ Text("Use as reference", color = p.text) }, { s.addRef(im.bytes, "seed ${im.seed}"); menu = false })
                     if (im.uri == null) DropdownMenuItem({ Text("Save to gallery", color = p.text) }, {
                         im.uri = Storage.saveImage(ctx, im.bytes, "novelai_${im.seed}"); app.flash("Saved to Pictures/NovelAI."); menu = false })
+                    DropdownMenuItem({ Text("Send to PC (KDE Connect)", color = p.text) }, {
+                        menu = false
+                        app.run("Couldn't send", { listOf(im.uri ?: Storage.saveImage(ctx, im.bytes, "novelai_${im.seed}").also { im.uri = it }) },
+                            onOk = { u -> if (!Storage.sendToPc(ctx, u.filterNotNull())) app.flash("KDE Connect isn't installed — pick another way to send it.") })
+                    })
+                    val cb = s.current
+                    if (cb != null && cb.images.size > 1) DropdownMenuItem({ Text("Send whole batch to PC", color = p.text) }, {
+                        menu = false
+                        app.run("Couldn't send", { cb.images.map { g -> g.uri ?: Storage.saveImage(ctx, g.bytes, "novelai_${g.seed}").also { g.uri = it } } },
+                            onOk = { u -> if (!Storage.sendToPc(ctx, u.filterNotNull())) app.flash("KDE Connect isn't installed — pick another way to send them.") })
+                    })
                     DropdownMenuItem({ Text("Send to Stitch", color = p.text) }, {
                         app.stitch.add(im.bytes, "seed ${im.seed}"); app.flash("Added to Stitch (${app.stitch.items.size})."); menu = false })
                     val b = s.current
@@ -455,7 +501,7 @@ private fun ResultPanel(app: AppState, s: ImagesState) {
             items(s.batches, key = { it.id }) { b ->
                 val sel = b === s.current
                 Box(Modifier.size(84.dp).border(2.dp, if (sel) (if (p.retro) p.text else p.accent) else p.faint,
-                    if (p.retro) RoundedCornerShape(0) else RoundedCornerShape(8.dp))
+                    if (p.square) RoundedCornerShape(0) else RoundedCornerShape(8.dp))
                     .clickable { s.select(b, b.selected.coerceAtMost(b.images.size - 1), user = false) }.padding(3.dp)) {
                     b.images.firstOrNull()?.bitmap?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                     if (b.images.size > 1) Text("×${b.images.size}", Modifier.align(Alignment.BottomEnd)

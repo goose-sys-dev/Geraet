@@ -72,7 +72,9 @@ class AppState private constructor(ctx: Context) {
     private val busyJobs = mutableStateListOf<String>()
     private var held by mutableStateOf<GooseState?>(null)
     private var holdJob: Job? = null
-    val goose by derivedStateOf { held ?: if (busyJobs.isNotEmpty()) GooseState.WORK else GooseState.IDLE }
+    val goose by derivedStateOf {
+        held ?: if ("image_wait" in busyJobs) GooseState.PECK else if (busyJobs.isNotEmpty()) GooseState.WORK else GooseState.IDLE
+    }
 
     fun save(k: String, v: Any?) = prefs.put(k, v)
 

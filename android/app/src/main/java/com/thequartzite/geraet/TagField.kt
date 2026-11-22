@@ -85,7 +85,7 @@ fun TagField(
                     Row(
                         Modifier.heightIn(min = 40.dp)
                             .background(p.panel)
-                            .border(1.dp, if (p.retro) p.text else p.accent, if (p.retro) RoundedCornerShape(0) else RoundedCornerShape(20.dp))
+                            .border(1.dp, if (p.retro) p.text else p.accent, if (p.square) RoundedCornerShape(0) else RoundedCornerShape(20.dp))
                             .clickable {
                                 suppressed = t.tag
                                 onChange(insertTag(value, t.tag))

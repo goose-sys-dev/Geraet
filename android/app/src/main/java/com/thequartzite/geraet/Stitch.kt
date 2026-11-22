@@ -217,6 +217,11 @@ fun StitchScreen(app: AppState, wide: Boolean) {
                     val b = png ?: return@GhostButton
                     app.run("Couldn't share", { Storage.saveImage(ctx, b, s.fileName()) }, onOk = { u -> if (u != null) Storage.share(ctx, u, "image/png") })
                 }, enabled = png != null)
+                GhostButton("To PC", {
+                    val b = png ?: return@GhostButton
+                    app.run("Couldn't send", { Storage.saveImage(ctx, b, s.fileName()) }, onOk = { u ->
+                        if (u != null && !Storage.sendToPc(ctx, listOf(u))) app.flash("KDE Connect isn't installed — pick another way to send it.") })
+                }, enabled = png != null)
                 GhostButton("DeviantArt…", { png?.let { app.daUpload = DaUploadRequest(it, s.fileName() + ".png", "novelai, aiart") } }, enabled = png != null)
             }
         }

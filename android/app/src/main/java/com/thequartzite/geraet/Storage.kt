@@ -51,6 +51,21 @@ object Storage {
         ctx.startActivity(Intent.createChooser(send, "Share image").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    const val KDE_CONNECT = "org.kde.kdeconnect_tp"
+
+    /** Sends images to your PC with KDE Connect (it asks which device). Without KDE Connect,
+     *  opens the normal share sheet instead. Returns true if KDE Connect was used. */
+    fun sendToPc(ctx: Context, uris: List<Uri>): Boolean {
+        if (uris.isEmpty()) return false
+        val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+                   else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        send.type = "image/*"
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        val kde = Intent(send).setPackage(KDE_CONNECT)
+        return if (kde.resolveActivity(ctx.packageManager) != null) { ctx.startActivity(kde); true }
+        else { ctx.startActivity(Intent.createChooser(send, "Send to PC").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); false }
+    }
+
     fun read(ctx: Context, uri: Uri): ByteArray =
         ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw ApiError("Couldn't read that file.")
 

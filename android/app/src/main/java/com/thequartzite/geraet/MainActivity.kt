@@ -75,7 +75,7 @@ fun GeraetApp(app: AppState, start: Screen? = null, skipBoot: Boolean = false) {
         var screen by rememberSaveable { mutableStateOf(start ?: Screen.IMAGES) }
         var booting by rememberSaveable { mutableStateOf(p.retro && app.bootAnim && !skipBoot) }
         LaunchedEffect(Unit) { if (app.token.isBlank() && start == null) screen = Screen.SETTINGS }
-        Box(Modifier.fillMaxSize().background(p.bg).scanlines(p.retro && app.scanlines)) {
+        Box(Modifier.fillMaxSize().background(p.bgBrush).scanlines(p.retro && app.scanlines)) {
             BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 val wide = maxWidth >= 600.dp
                 Column(Modifier.fillMaxSize()) {
@@ -136,7 +136,7 @@ private fun Rail(current: Screen, onPick: (Screen) -> Unit) {
             NavigationRailItem(
                 selected = s == current, onClick = { onPick(s) },
                 icon = { Text(if (p.retro) "[${s.key}]" else s.key, style = MaterialTheme.typography.labelLarge) },
-                label = { Text(if (p.retro) s.title.uppercase() else s.title, style = MaterialTheme.typography.labelMedium) },
+                label = { Text(p.tab(s.title), style = MaterialTheme.typography.labelMedium) },
                 colors = NavigationRailItemDefaults.colors(
                     selectedIconColor = if (p.retro) p.bg else p.text, selectedTextColor = p.text,
                     indicatorColor = if (p.retro) p.text else p.faint,
@@ -153,7 +153,7 @@ private fun BottomNav(current: Screen, onPick: (Screen) -> Unit) {
         Screen.entries.forEach { s ->
             NavigationBarItem(
                 selected = s == current, onClick = { onPick(s) },
-                icon = { Text(if (p.retro) s.title.uppercase() else s.title,
+                icon = { Text(p.tab(s.title),
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = if (p.retro) 18.sp else 12.sp), maxLines = 1) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = if (p.retro) p.bg else p.text, indicatorColor = if (p.retro) p.text else p.faint,
