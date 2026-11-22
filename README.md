@@ -36,7 +36,7 @@
 
 **Stitch (F4)**: join images vertically or side by side. Pixels are copied 1:1 and the export is lossless PNG. Upload the result to DeviantArt.
 
-**DeviantArt**: upload to Sta.sh or publish to your gallery through DeviantArt's official API. Uploads are always labelled as AI-generated, with the NoAI opt-out on by default.
+**DeviantArt**: upload to Sta.sh or publish to your gallery through DeviantArt's official API, with DeviantArt's own tag suggestions as you type. Uploads are always labelled as AI-generated, with the NoAI opt-out on by default.
 
 **Look**: retro phosphor-green or amber terminal themes (with scanlines, a boot screen and CRT static between batch images), or modern dark / light. GOOSE.SYS lives in the status bar and reacts to what's going on.
 

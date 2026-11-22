@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.0
+- DeviantArt tag suggestions: type 3+ letters in the upload window's Tags box for DeviantArt's own tags (↑/↓, Tab/Enter, Esc).
+- Needs the "browse" permission: after updating, click Settings → DeviantArt → **Link account** once more. The app tells you if your link is missing it.
+
 ## 1.8.0
 - New logo: the Gerät unit (screen, speaker grille, two status lamps). Proper app icons from 16 px to 256 px, plus a scalable one.
 - Meet **GOOSE.SYS**, the mascot: in the status bar (idle / working / done / error), the empty image viewer, error messages, "What's new" and the boot screen.

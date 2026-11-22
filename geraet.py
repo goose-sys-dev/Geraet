@@ -56,10 +56,11 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
+    ("1.9.0", ["DeviantArt tag suggestions in the upload window's Tags box (re-link DeviantArt once to turn them on)"]),
     ("1.8.0", ["New logo: the Gerät unit", "Meet GOOSE.SYS, the mascot — in the status bar, the image viewer, "
                "error messages and the boot screen"]),
     ("1.7.0", ["NovelAI Desktop is now called Gerät — your settings, prompts and DeviantArt link carry over",
@@ -389,7 +390,7 @@ def suggest_tags(token: str, model: str, prompt: str) -> list[dict]:
 # ----------------------------------------------------------------------------
 
 DA_BASE = os.environ.get("DA_BASE", "https://www.deviantart.com").rstrip("/")
-DA_SCOPES = "basic user stash publish"
+DA_SCOPES = "basic user browse stash publish"   # browse: tag suggestions
 DA_DEFAULT_PORT = 8457
 
 
@@ -493,7 +494,15 @@ class DeviantArtAccount:
     def linked(self) -> bool:
         return bool(self.data.get("refresh_token") or self.data.get("access_token"))
 
+    @property
+    def can_browse(self) -> bool | None:
+        """True/False if we know whether the link includes the 'browse' permission, None if unknown."""
+        scope = self.data.get("scope")
+        return None if scope is None else "browse" in scope.split()
+
     def store_tokens(self, tok: dict):
+        if tok.get("scope"):
+            self.update(scope=tok["scope"])
         self.update(access_token=tok.get("access_token"),
                     refresh_token=tok.get("refresh_token") or self.data.get("refresh_token"),
                     expires_at=time.time() + int(tok.get("expires_in", 3600)))
@@ -525,6 +534,20 @@ def da_whoami(token: str) -> str:
                                  headers={"User-Agent": USER_AGENT, "Authorization": f"Bearer {token}",
                                           "Accept": "application/json"})
     return _da_send(req).get("username", "")
+
+
+def da_tag_search(account: "DeviantArtAccount", prefix: str) -> list[dict]:
+    """DeviantArt's own tag autocomplete (needs the 'browse' permission)."""
+    prefix = "".join(ch for ch in prefix.strip().replace(" ", "_") if ch.isalnum() or ch == "_")
+    if len(prefix) < 3:
+        return []
+    token = account.token()
+    q = urllib.parse.urlencode({"tag_name": prefix})
+    req = urllib.request.Request(f"{DA_BASE}/api/v1/oauth2/browse/tags/search?{q}",
+                                 headers={"User-Agent": USER_AGENT, "Authorization": f"Bearer {token}",
+                                          "Accept": "application/json"})
+    res = _da_send(req).get("results", [])
+    return [{"tag": r["tag_name"]} for r in res if isinstance(r, dict) and r.get("tag_name")][:10]
 
 
 def clean_da_tags(raw: str) -> list[str]:
@@ -1383,14 +1406,16 @@ class TagDelegate(QStyledItemDelegate):
         fg = qc("bg") if selected and T["retro"] else (QColor("white") if selected else qc("text"))
         dim = fg if selected else qc("dim")
         tag, count, conf = index.data(Qt.UserRole)
-        # confidence bar along the left edge
-        bar_h = int((r.height() - 6) * max(0.15, min(1.0, conf)))
-        p.fillRect(r.left() + 3, r.bottom() - 3 - bar_h, 3, bar_h, dim)
+        # confidence bar along the left edge (NovelAI tags only)
+        if conf is not None:
+            bar_h = int((r.height() - 6) * max(0.15, min(1.0, conf)))
+            p.fillRect(r.left() + 3, r.bottom() - 3 - bar_h, 3, bar_h, dim)
         p.setPen(fg)
         p.drawText(r.adjusted(12, 0, -70, 0), Qt.AlignVCenter | Qt.AlignLeft,
                    p.fontMetrics().elidedText(tag, Qt.ElideRight, r.width() - 86))
         p.setPen(dim)
-        p.drawText(r.adjusted(0, 0, -8, 0), Qt.AlignVCenter | Qt.AlignRight, fmt_count(count))
+        if count is not None:
+            p.drawText(r.adjusted(0, 0, -8, 0), Qt.AlignVCenter | Qt.AlignRight, fmt_count(count))
         p.restore()
 
     def sizeHint(self, opt, index):
@@ -1411,9 +1436,15 @@ class TagCompleter(QObject):
     SEPARATORS = ",\n|"
     STRIP = " \t{}[]()"
 
-    def __init__(self, win: "MainWindow", editor, model_fn):
+    def __init__(self, win: "MainWindow", editor, model_fn=None, source=None, host=None,
+                  min_chars=2, on_error=None):
+        """source: optional fn(fragment) -> [{"tag","count","confidence"}] (blocking; run off the
+        UI thread). Without one, NovelAI's tag suggestions for model_fn() are used.
+        host: the window the dropdown floats in (defaults to the main window)."""
         super().__init__(editor)
         self.win, self.editor, self.model_fn = win, editor, model_fn
+        self.source, self.min_chars, self.on_error = source, min_chars, on_error
+        self.host = host or win
         self.cache: dict[tuple, list] = {}
         self.seq = 0
         self.fallback_model: str | None = None
@@ -1421,7 +1452,7 @@ class TagCompleter(QObject):
         self._span = (0, 0)
         self._workers: list[QThread] = []
         self.timer = QTimer(self, singleShot=True, interval=200, timeout=self.query)
-        self.popup = QListWidget(win)
+        self.popup = QListWidget(self.host)
         self.popup.setObjectName("tagPopup")
         self.popup.setFocusPolicy(Qt.NoFocus)
         self.popup.setItemDelegate(TagDelegate(self.popup))
@@ -1465,20 +1496,40 @@ class TagCompleter(QObject):
         if self._suppress or not self.editor.hasFocus() or not self.win.cfg.get("tag_suggest", True):
             return
         frag, _s, _e = self.fragment()
-        if len(frag.strip()) < 2 or frag.strip().replace(".", "").isdigit():
+        if len(frag.strip()) < self.min_chars or frag.strip().replace(".", "").isdigit():
             self.hide()
             return
         self.timer.start()
 
     def query(self):
-        token = self.win.cfg.get("token", "").strip()
         frag, start, end = self.fragment()
         frag = frag.strip()
-        if not token or len(frag) < 2:
+        if len(frag) < self.min_chars:
+            return self.hide()
+        self._span = (start, end)
+        if self.source is not None:
+            key = ("custom", frag.lower())
+            if key in self.cache:
+                return self.show_tags(self.cache[key])
+            self.seq += 1
+            seq = self.seq
+            w = CallWorker(self.source, frag)
+
+            def ok_c(tags, seq=seq, key=key):
+                self.cache[key] = tags
+                if seq == self.seq:
+                    self.show_tags(tags)
+            w.result.connect(ok_c)
+            w.failed.connect(lambda m: self.on_error(m) if self.on_error else None)
+            w.finished.connect(lambda w=w: self._workers.remove(w) if w in self._workers else None)
+            self._workers.append(w)
+            w.start()
+            return
+        token = self.win.cfg.get("token", "").strip()
+        if not token:
             return self.hide()
         model = self.fallback_model or self.model_fn() or "nai-diffusion-4-5-full"
         key = (model, frag.lower())
-        self._span = (start, end)
         if key in self.cache:
             return self.show_tags(self.cache[key])
         self.seq += 1
@@ -1504,13 +1555,17 @@ class TagCompleter(QObject):
 
     def show_tags(self, tags):
         frag, start, end = self.fragment()
-        if not tags or not self.editor.hasFocus() or not self.editor.isVisible() or len(frag.strip()) < 2:
+        if (not tags or not self.editor.hasFocus() or not self.editor.isVisible()
+                or len(frag.strip()) < self.min_chars):
             return self.hide()
         self._span = (start, end)
         self.popup.clear()
         for t in tags[:10]:
             it = QListWidgetItem(t["tag"])
-            it.setData(Qt.UserRole, (t["tag"], int(t.get("count", 0)), float(t.get("confidence", 0.5))))
+            cnt = t.get("count")
+            conf = t.get("confidence")
+            it.setData(Qt.UserRole, (t["tag"], None if cnt is None else int(cnt),
+                                     None if conf is None else float(conf)))
             self.popup.addItem(it)
         self.popup.setCurrentRow(0)
         self.place()
@@ -1525,7 +1580,7 @@ class TagCompleter(QObject):
             cr.translate(self.editor.viewport().pos())
         rows = self.popup.count()
         w, h = 340, rows * 24 + 4
-        win = self.win
+        win = self.host
         pt = self.editor.mapTo(win, cr.bottomLeft())
         x = min(max(4, pt.x() - 8), win.width() - w - 4)
         y = pt.y() + 4
@@ -3745,9 +3800,24 @@ class DeviantArtUploadDialog(QDialog):
         for sig in (self.title.textChanged, self.mode.currentIndexChanged, self.mature.currentIndexChanged,
                     self.agree.toggled):
             sig.connect(self.validate)
+        self.tag_hint = QLabel("")
+        self.tag_hint.setObjectName("dim")
+        self.tag_hint.setWordWrap(True)
+        lay.insertWidget(lay.indexOf(self.status), self.tag_hint)
+        self.tag_completer = TagCompleter(win, self.tags, source=lambda frag: da_tag_search(self.account, frag),
+                                          host=self, min_chars=3, on_error=self._tag_error)
         self.refresh_account()
         self.validate()
         self._w = None
+
+    def _tag_error(self, msg):
+        low = msg.lower()
+        if "scope" in low or "insufficient" in low or "403" in low:
+            if self.account.can_browse is None:
+                # a link made before 1.9: now we know it lacks 'browse' (Settings will say so too)
+                self.account.update(scope="basic user stash publish")
+            self.tag_hint.setText("Tag suggestions need a fresh link: Settings → DeviantArt → Link account "
+                                  "(one click — it adds the 'browse' permission).")
 
     def refresh_account(self):
         d = self.account.data
@@ -3755,9 +3825,14 @@ class DeviantArtUploadDialog(QDialog):
             name = d.get("username") or "your account"
             self.acct.setText(f"Uploading as <b>{html.escape(name)}</b> on DeviantArt.")
             self.link_btn.setText("Account…")
+            if self.account.can_browse is False:
+                self._tag_error("scope")
+            else:
+                self.tag_hint.setText("Type 3+ letters in Tags for DeviantArt's tag suggestions.")
         else:
             self.acct.setText("DeviantArt isn't linked yet. Click <b>Link account…</b> to set it up "
                               "(one-time, takes about two minutes).")
+            self.tag_hint.setText("")
             self.link_btn.setText("Link account…")
         self.validate()
 
@@ -3963,7 +4038,10 @@ class SettingsDialog(QDialog):
 
     def refresh_da(self):
         d = self.da_account.data
-        if self.da_account.linked:
+        if self.da_account.linked and self.da_account.can_browse is False:
+            self.da_status.setText(f"⚠ Linked as <b>{html.escape(d.get('username') or 'your account')}</b> — "
+                                   "click <b>Link account</b> again to turn on tag suggestions")
+        elif self.da_account.linked:
             self.da_status.setText(f"✅ Linked as <b>{html.escape(d.get('username') or 'your account')}</b>")
         else:
             self.da_status.setText("Not linked.")
