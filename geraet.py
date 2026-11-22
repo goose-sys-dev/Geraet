@@ -334,8 +334,33 @@ def anlas_per_image(model: str, w: int, h: int, steps: int, strength: float = 1.
     return max(math.ceil(base * strength), 2)
 
 
-def estimate_anlas(model, w, h, steps, count, account, img2img_strength=None) -> dict:
-    """Cost of `count` sequential single-image requests (how this app sends batches)."""
+def estimate_anlas(model, w, h, steps, count, account, img2img_strength=None, refs=None) -> dict:
+    """Cost of `count` sequential single-image requests (how this app sends batches).
+    refs: {"mode": "precise"|"vibe", "count": n, "new_vibes": n} for NovelAI references."""
+    if is_local(model):
+        return {"per": 0, "total": 0, "free": True, "label": "Local · free",
+                "detail": f"Runs on your own ComfyUI at {w}×{h}, {steps} steps — no Anlas used."}
+    est = _estimate_nai(model, w, h, steps, count, account, img2img_strength)
+    if not refs or not refs.get("count"):
+        return est
+    if refs["mode"] == "precise":
+        extra = PRECISE_COST * refs["count"] * count
+        why = (f"Precise Reference adds about {PRECISE_COST} Anlas per image for each reference "
+               f"({refs['count']} × {count} image{'s' if count > 1 else ''}), even with Opus.")
+    else:
+        extra = VIBE_ENCODE_COST * refs.get("new_vibes", 0)
+        why = (f"{refs.get('new_vibes', 0)} new vibe(s) to encode at {VIBE_ENCODE_COST} Anlas each, "
+               "once; encoded vibes are reused for free." if extra else
+               "Vibes are already encoded, so they add nothing.")
+    if extra:
+        est["total"] += extra
+        est["label"] = (f"{extra} Anlas" if est["free"] else f"{est['total']} Anlas")
+        est["free"] = False
+    est["detail"] += "\n\n" + why
+    return est
+
+
+def _estimate_nai(model, w, h, steps, count, account, img2img_strength=None) -> dict:
     i2i = img2img_strength is not None
     per = anlas_per_image(model, w, h, steps, img2img_strength if i2i else 1.0)
     acct = account or {}
@@ -694,6 +719,513 @@ def build_image_payload(model, prompt, negative, width, height, steps, scale, cf
 
 
 # ----------------------------------------------------------------------------
+# NovelAI references: Vibe Transfer (V4/V4.5) and Precise Reference (V4.5)
+# ----------------------------------------------------------------------------
+
+REF_TYPES = [("Character", "character"), ("Style", "style"), ("Character & Style", "character&style")]
+PRECISE_CANVASES = [(1024, 1536), (1536, 1024), (1472, 1472)]
+PRECISE_COST = 5        # NovelAI: Precise Reference adds 5 Anlas to each image (per reference)
+VIBE_ENCODE_COST = 2    # NovelAI: encoding a new vibe costs 2 Anlas (cached afterwards)
+MAX_REFS = {"precise": 4, "vibe": 4}
+
+
+def supports_vibe(model: str) -> bool:
+    return model.startswith("nai-diffusion-4")          # V4 and V4.5 (not V3/V5 for now)
+
+
+def supports_precise(model: str) -> bool:
+    return model.startswith("nai-diffusion-4-5")
+
+
+def vibe_cache_dir() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / APP_ID / "vibes"
+
+
+def vibe_cache_key(image_b64: str, info: float, model: str) -> str:
+    h = hashlib.sha256(image_b64.encode("ascii")).hexdigest()[:32]
+    return f"{h}_{round(float(info), 2)}_{model}"
+
+
+def vibe_is_cached(image_b64: str, info: float, model: str) -> bool:
+    return (vibe_cache_dir() / (vibe_cache_key(image_b64, info, model) + ".vibe")).exists()
+
+
+def encode_vibe(token: str, image_b64: str, info: float, model: str) -> tuple[str, bool]:
+    """Returns (encoded vibe as base64, came_from_cache). Encodings are kept on disk so
+    the same image + Information Extracted + model is only paid for once."""
+    path = vibe_cache_dir() / (vibe_cache_key(image_b64, info, model) + ".vibe")
+    if path.exists():
+        return path.read_text().strip(), True
+    raw = request_bytes("POST", f"{IMAGE_BASE}/ai/encode-vibe", token,
+                        {"image": image_b64, "information_extracted": round(float(info), 2), "model": model},
+                        accept="*/*", timeout=120)
+    if not raw or raw[:1] == b"{":
+        raise ApiError("NovelAI didn't return a vibe encoding.")
+    enc = base64.b64encode(raw).decode("ascii")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(enc)
+    return enc, False
+
+
+def attach_references(payload: dict, refs: dict | None, token: str, progress=None) -> None:
+    """refs: {"mode": "precise"|"vibe", "items": [{"image": b64, "type", "strength", "fidelity", "info"}]}.
+    Vibe images are encoded (or taken from the cache) here, so call this off the UI thread."""
+    if not refs or not refs.get("items"):
+        return
+    p = payload["parameters"]
+    items = refs["items"]
+    if refs.get("mode") == "precise":
+        p["director_reference_images"] = [it["image"] for it in items]
+        p["director_reference_descriptions"] = [
+            {"caption": {"base_caption": it.get("type", "character&style"), "char_captions": []},
+             "legacy_uc": False} for it in items]
+        p["director_reference_information_extracted"] = [1.0 for _ in items]
+        p["director_reference_strength_values"] = [round(float(it.get("strength", 1.0)), 2) for it in items]
+        p["director_reference_secondary_strength_values"] = [round(1.0 - float(it.get("fidelity", 1.0)), 2)
+                                                             for it in items]
+    else:
+        enc = []
+        for n, it in enumerate(items):
+            if progress and not vibe_is_cached(it["image"], it.get("info", 1.0), payload["model"]):
+                progress(f"Encoding vibe {n + 1} of {len(items)} (2 Anlas, once)…")
+            enc.append(encode_vibe(token, it["image"], it.get("info", 1.0), payload["model"])[0])
+        p["reference_image_multiple"] = enc
+        p["reference_strength_multiple"] = [round(float(it.get("strength", 0.6)), 2) for it in items]
+        p["normalize_reference_strength_multiple"] = True
+
+
+# ----------------------------------------------------------------------------
+# Local engine: ComfyUI (real LoRAs from Civitai, running on your own GPU)
+# ----------------------------------------------------------------------------
+
+LOCAL_PREFIX = "local:"
+COMFY_DEFAULT_URL = "http://127.0.0.1:8188"
+COMFY_SAMPLERS = {"k_euler_ancestral": "euler_ancestral", "k_euler": "euler",
+                  "k_dpmpp_2s_ancestral": "dpmpp_2s_ancestral", "k_dpmpp_2m": "dpmpp_2m",
+                  "k_dpmpp_2m_sde": "dpmpp_2m_sde", "k_dpmpp_sde": "dpmpp_sde", "ddim_v3": "ddim"}
+COMFY_SCHEDULES = {"karras": "karras", "native": "normal", "exponential": "exponential",
+                   "polyexponential": "karras"}
+QUALITY_LOCAL = "masterpiece, best quality, very aesthetic, absurdres"
+UC_LOCAL = ("lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, "
+            "cropped, worst quality, low quality, jpeg artifacts, signature, watermark, blurry")
+
+
+def is_local(model: str | None) -> bool:
+    return bool(model) and model.startswith(LOCAL_PREFIX)
+
+
+def local_display_name(filename: str) -> str:
+    stem = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    return stem.rsplit(".", 1)[0] if "." in stem else stem
+
+
+def _comfy_url(base: str) -> str:
+    base = (base or COMFY_DEFAULT_URL).strip().rstrip("/")
+    return base if base.startswith(("http://", "https://")) else "http://" + base
+
+
+def comfy_request(base: str, path: str, body=None, raw=False, timeout=30, ctype=None):
+    url = _comfy_url(base) + path
+    headers = {"User-Agent": USER_AGENT}
+    data = None
+    if body is not None:
+        if isinstance(body, bytes):
+            data = body
+            headers["Content-Type"] = ctype or "application/octet-stream"
+        else:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            out = r.read()
+    except urllib.error.HTTPError as e:
+        detail = (e.read() or b"")[:600].decode("utf-8", "replace")
+        try:
+            obj = json.loads(detail)
+            err = obj.get("error") or {}
+            msg = err.get("message") if isinstance(err, dict) else str(err)
+            nodes = obj.get("node_errors") or {}
+            extra = "; ".join(f"{e2.get('message')} ({e2.get('details')})" for ne in nodes.values()
+                              for e2 in ne.get("errors", []) if isinstance(e2, dict))
+            detail = (msg or detail) + (f" — {extra}" if extra else "")
+        except ValueError:
+            pass
+        raise ApiError(f"ComfyUI: HTTP {e.code} {detail}".strip()) from None
+    except (urllib.error.URLError, OSError) as e:
+        reason = getattr(e, "reason", e)
+        raise ApiError(f"Couldn't reach ComfyUI at {_comfy_url(base)} ({reason}). Is it running? "
+                       "For other devices on your network, start it with --listen.") from None
+    if raw:
+        return out
+    try:
+        return json.loads(out.decode("utf-8"))
+    except ValueError:
+        raise ApiError("ComfyUI returned something that isn't JSON — is that URL really ComfyUI?") from None
+
+
+def comfy_models(base: str) -> dict:
+    """{"checkpoints": [...], "loras": [...]} as ComfyUI lists them (paths relative to its model folders)."""
+    def options(node, field):
+        info = comfy_request(base, f"/object_info/{node}", timeout=15)
+        spec = (info.get(node, {}).get("input", {}).get("required", {}) or {}).get(field)
+        if isinstance(spec, list) and spec:
+            first = spec[0]
+            if isinstance(first, list):
+                return [str(x) for x in first]
+            if isinstance(first, str) and len(spec) > 1 and isinstance(spec[1], dict):
+                return [str(x) for x in spec[1].get("options", [])]      # newer COMBO format
+        return []
+    return {"checkpoints": options("CheckpointLoaderSimple", "ckpt_name"),
+            "loras": options("LoraLoader", "lora_name")}
+
+
+def build_comfy_workflow(ckpt, loras, prompt, negative, width, height, steps, cfg_scale,
+                         sampler, schedule, seed, clip_skip=1, base_name=None, denoise=1.0) -> dict:
+    """A standard text-to-image (or img2img) graph with a chain of LoraLoaders."""
+    wf: dict = {"1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt}}}
+    model_ref, clip_ref = ["1", 0], ["1", 1]
+    for i, lo in enumerate(l for l in loras if l.get("name")):
+        nid = str(100 + i)
+        w = round(float(lo.get("strength", 1.0)), 2)
+        wf[nid] = {"class_type": "LoraLoader",
+                   "inputs": {"lora_name": lo["name"], "strength_model": w,
+                              "strength_clip": round(float(lo.get("clip", w)), 2),
+                              "model": model_ref, "clip": clip_ref}}
+        model_ref, clip_ref = [nid, 0], [nid, 1]
+    wf["2"] = {"class_type": "CLIPSetLastLayer",
+               "inputs": {"stop_at_clip_layer": -max(1, int(clip_skip)), "clip": clip_ref}}
+    wf["3"] = {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["2", 0]}}
+    wf["4"] = {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["2", 0]}}
+    if base_name is not None:
+        wf["5"] = {"class_type": "LoadImage", "inputs": {"image": base_name}}
+        wf["6"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["5", 0], "vae": ["1", 2]}}
+    else:
+        wf["6"] = {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
+        denoise = 1.0
+    wf["7"] = {"class_type": "KSampler",
+               "inputs": {"seed": int(seed), "steps": int(steps), "cfg": round(float(cfg_scale), 2),
+                          "sampler_name": COMFY_SAMPLERS.get(sampler, sampler),
+                          "scheduler": COMFY_SCHEDULES.get(schedule, schedule),
+                          "denoise": round(float(denoise), 2), "model": model_ref,
+                          "positive": ["3", 0], "negative": ["4", 0], "latent_image": ["6", 0]}}
+    wf["8"] = {"class_type": "VAEDecode", "inputs": {"samples": ["7", 0], "vae": ["1", 2]}}
+    wf["9"] = {"class_type": "SaveImage", "inputs": {"filename_prefix": "Geraet", "images": ["8", 0]}}
+    return wf
+
+
+def comfy_upload(base: str, png: bytes, name="geraet_base.png") -> str:
+    boundary = f"----Geraet{random.getrandbits(64):016x}"
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{name}\"\r\n"
+            "Content-Type: image/png\r\n\r\n").encode() + png + (
+            f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue"
+            f"\r\n--{boundary}--\r\n").encode()
+    res = comfy_request(base, "/upload/image", body, ctype=f"multipart/form-data; boundary={boundary}", timeout=120)
+    sub = res.get("subfolder") or ""
+    return f"{sub}/{res['name']}" if sub else res["name"]
+
+
+class MiniWebSocket:
+    """Just enough of RFC 6455 to read ComfyUI's progress/preview messages (no extra library)."""
+
+    def __init__(self, url: str, timeout=15.0):
+        import socket
+        u = urllib.parse.urlparse(url)
+        if u.scheme not in ("ws", "wss"):
+            raise ApiError("Bad websocket URL")
+        port = u.port or (443 if u.scheme == "wss" else 80)
+        sock = socket.create_connection((u.hostname, port), timeout=timeout)
+        if u.scheme == "wss":
+            sock = ssl_context().wrap_socket(sock, server_hostname=u.hostname)
+        key = base64.b64encode(os.urandom(16)).decode()
+        path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+        sock.sendall((f"GET {path} HTTP/1.1\r\nHost: {u.hostname}:{port}\r\nUpgrade: websocket\r\n"
+                      f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+                      f"User-Agent: {USER_AGENT}\r\n\r\n").encode())
+        self.sock, self.buf = sock, b""
+        head = self._read_until(b"\r\n\r\n")
+        if b" 101 " not in head.split(b"\r\n", 1)[0]:
+            raise ApiError("ComfyUI didn't accept the websocket connection.")
+
+    def _read_until(self, marker: bytes) -> bytes:
+        while marker not in self.buf:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise ConnectionError("closed")
+            self.buf += chunk
+        head, self.buf = self.buf.split(marker, 1)
+        return head
+
+    def _read(self, n: int) -> bytes:
+        while len(self.buf) < n:
+            chunk = self.sock.recv(max(65536, n - len(self.buf)))
+            if not chunk:
+                raise ConnectionError("closed")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def _send(self, opcode: int, data: bytes = b""):
+        mask = os.urandom(4)
+        n = len(data)
+        head = bytes([0x80 | opcode])
+        head += bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + n.to_bytes(2, "big")
+        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def recv(self, timeout: float | None = None):
+        """Returns (opcode, payload): 1 = text, 2 = binary; raises ConnectionError when closed."""
+        self.sock.settimeout(timeout)
+        message, first_op = b"", None
+        while True:
+            b1, b2 = self._read(2)
+            op, fin = b1 & 0x0F, bool(b1 & 0x80)
+            n = b2 & 0x7F
+            if n == 126:
+                n = int.from_bytes(self._read(2), "big")
+            elif n == 127:
+                n = int.from_bytes(self._read(8), "big")
+            mask = self._read(4) if b2 & 0x80 else None
+            data = self._read(n)
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            if op == 8:
+                raise ConnectionError("closed")
+            if op == 9:
+                self._send(10, data)
+                continue
+            if op == 10:
+                continue
+            if op != 0:
+                first_op = op
+            message += data
+            if fin:
+                return first_op or 1, message
+
+    def close(self):
+        try:
+            self._send(8)
+        except OSError:
+            pass
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def comfy_run(base: str, workflow: dict, cancelled=lambda: False, on_preview=None, on_progress=None) -> list[bytes]:
+    """Queues the workflow, streams previews over the websocket, returns the saved image(s)."""
+    import uuid
+    client_id = uuid.uuid4().hex
+    ws = None
+    try:
+        ws = MiniWebSocket(_comfy_url(base).replace("http", "ws", 1) + f"/ws?clientId={client_id}")
+    except (ApiError, OSError, ConnectionError):
+        ws = None          # previews are a bonus; fall back to polling
+    try:
+        res = comfy_request(base, "/prompt", {"prompt": workflow, "client_id": client_id})
+        pid = res.get("prompt_id")
+        if not pid:
+            raise ApiError(f"ComfyUI didn't queue the job: {res}")
+        steps_total = int(workflow.get("7", {}).get("inputs", {}).get("steps", 0)) or 1
+        step = 0
+        deadline = time.time() + 1800
+        while time.time() < deadline:
+            if cancelled():
+                try:
+                    comfy_request(base, "/interrupt", {}, timeout=5)
+                except ApiError:
+                    pass
+                return []
+            if ws is not None:
+                try:
+                    op, data = ws.recv(timeout=1.0)
+                except (TimeoutError, OSError) as e:
+                    if isinstance(e, ConnectionError):
+                        ws = None
+                    op, data = None, None
+                if op == 2 and len(data) > 8 and on_preview:
+                    if int.from_bytes(data[:4], "big") == 1:            # PREVIEW_IMAGE
+                        on_preview(data[8:], max(step, 1), steps_total)
+                    continue
+                if op == 1:
+                    try:
+                        msg = json.loads(data.decode("utf-8"))
+                    except ValueError:
+                        continue
+                    kind, d = msg.get("type"), msg.get("data") or {}
+                    if d.get("prompt_id") not in (None, pid):
+                        continue
+                    if kind == "progress":
+                        step, steps_total = int(d.get("value", step)), int(d.get("max", steps_total)) or steps_total
+                        if on_progress:
+                            on_progress(step, steps_total)
+                    elif kind == "execution_error":
+                        raise ApiError(f"ComfyUI: {d.get('exception_message') or 'the job failed'}".strip())
+                    elif kind == "execution_interrupted":
+                        return []
+                    elif kind in ("executing", "execution_success") and (kind == "execution_success" or d.get("node") is None):
+                        break
+                    continue
+            else:
+                time.sleep(1.0)
+            hist = comfy_request(base, f"/history/{pid}", timeout=15)
+            entry = hist.get(pid) if isinstance(hist, dict) else None
+            if entry and (entry.get("status", {}).get("completed") or entry.get("outputs")):
+                break
+            if entry and entry.get("status", {}).get("status_str") == "error":
+                raise ApiError("ComfyUI reported an error running the job (see its console).")
+        hist = comfy_request(base, f"/history/{pid}", timeout=30).get(pid) or {}
+        out = []
+        for node_out in (hist.get("outputs") or {}).values():
+            for im in node_out.get("images", []):
+                if im.get("type", "output") != "output":
+                    continue
+                q = urllib.parse.urlencode({"filename": im["filename"], "subfolder": im.get("subfolder", ""),
+                                            "type": im.get("type", "output")})
+                out.append(comfy_request(base, f"/view?{q}", raw=True, timeout=120))
+        if not out:
+            raise ApiError("ComfyUI finished without returning an image.")
+        return out
+    finally:
+        if ws is not None:
+            ws.close()
+
+
+# ----------------------------------------------------------------------------
+# Civitai: find and download LoRAs for the local engine
+# ----------------------------------------------------------------------------
+
+CIVITAI_BASE = os.environ.get("CIVITAI_BASE", "https://civitai.com").rstrip("/")
+CIVITAI_BASE_MODELS = ["Any", "Illustrious", "NoobAI", "Pony", "SDXL 1.0", "SD 1.5", "Flux.1 D"]
+
+
+def _civitai_get(path: str, token: str = "") -> dict:
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(CIVITAI_BASE + path, headers=headers)
+    try:
+        ctx = ssl_context() if CIVITAI_BASE.startswith("https") else None
+        with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise ApiError("Civitai: that model wasn't found.") from None
+        raise ApiError(f"Civitai: HTTP {e.code}") from None
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise ApiError(f"Couldn't reach Civitai: {getattr(e, 'reason', e)}") from None
+
+
+def _civitai_item(model: dict, version: dict) -> dict | None:
+    files = version.get("files") or []
+    f = next((x for x in files if x.get("primary")), None) or next(
+        (x for x in files if str(x.get("name", "")).endswith(".safetensors")), None) or (files[0] if files else None)
+    if not f:
+        return None
+    imgs = [i for i in version.get("images", []) if i.get("url") and i.get("type", "image") == "image"]
+    return {"model_id": model.get("id") or version.get("modelId"), "version_id": version.get("id"),
+            "name": model.get("name") or (version.get("model") or {}).get("name") or "LoRA",
+            "version": version.get("name", ""), "base": version.get("baseModel", ""),
+            "triggers": [t.strip() for t in version.get("trainedWords") or [] if t and t.strip()],
+            "file": f.get("name") or f"lora_{version.get('id')}.safetensors",
+            "url": f.get("downloadUrl") or version.get("downloadUrl"), "size_kb": f.get("sizeKB") or 0,
+            "image": imgs[0]["url"] if imgs else "", "nsfw": bool((model.get("nsfw") or False)),
+            "downloads": (model.get("stats") or {}).get("downloadCount", 0),
+            "page": f"https://civitai.com/models/{model.get('id') or version.get('modelId')}"}
+
+
+def civitai_search(query: str, base_model: str = "Any", nsfw: bool = False, token: str = "") -> list[dict]:
+    q = {"types": "LORA", "limit": 24, "sort": "Most Downloaded", "nsfw": "true" if nsfw else "false"}
+    if query.strip():
+        q["query"] = query.strip()
+    if base_model and base_model != "Any":
+        q["baseModels"] = base_model
+    res = _civitai_get("/api/v1/models?" + urllib.parse.urlencode(q), token)
+    out = []
+    for m in res.get("items", []):
+        versions = m.get("modelVersions") or []
+        if versions:
+            it = _civitai_item(m, versions[0])
+            if it and (nsfw or not it["nsfw"]):
+                out.append(it)
+    return out
+
+
+def civitai_lookup(ref: str, token: str = "") -> dict:
+    """A Civitai link (…/models/123, …?modelVersionId=456) or a bare model id."""
+    import re
+    ref = ref.strip()
+    m = re.search(r"modelVersionId=(\d+)", ref)
+    if m:
+        v = _civitai_get(f"/api/v1/model-versions/{m.group(1)}", token)
+        it = _civitai_item(v.get("model") or {"id": v.get("modelId")}, v)
+    else:
+        m = re.search(r"models/(\d+)", ref) or re.fullmatch(r"(\d+)", ref)
+        if not m:
+            raise ApiError("Paste a Civitai model link (civitai.com/models/…) or its number.")
+        mod = _civitai_get(f"/api/v1/models/{m.group(1)}", token)
+        if mod.get("type") and mod["type"].upper() not in ("LORA", "LOCON", "DORA"):
+            raise ApiError(f"That's a {mod['type']}, not a LoRA.")
+        versions = mod.get("modelVersions") or []
+        it = _civitai_item(mod, versions[0]) if versions else None
+    if not it or not it.get("url"):
+        raise ApiError("Civitai didn't list a downloadable file for that model.")
+    return it
+
+
+def civitai_download(item: dict, folder: str, token: str = "", progress=None, cancelled=lambda: False) -> Path:
+    dest_dir = Path(folder).expanduser()
+    if not dest_dir.is_dir():
+        raise ApiError(f"The LoRA folder doesn't exist: {dest_dir}\nSet it in Settings → Local engine.")
+    name = "".join(ch for ch in item["file"] if ch.isalnum() or ch in "._- ()").strip() or "lora.safetensors"
+    dest = dest_dir / name
+    if dest.exists():
+        return dest
+    url = item["url"]
+    if token:
+        url += ("&" if "?" in url else "?") + urllib.parse.urlencode({"token": token})
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    tmp = dest.with_name(dest.name + ".part")
+    try:
+        ctx = ssl_context() if url.startswith("https") else None
+        with urllib.request.urlopen(req, timeout=120, context=ctx) as r, open(tmp, "wb") as fh:
+            total = int(r.headers.get("Content-Length") or 0) or int(item.get("size_kb", 0) * 1024)
+            done = 0
+            while True:
+                if cancelled():
+                    raise ApiError("Download cancelled.")
+                chunk = r.read(1 << 17)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                done += len(chunk)
+                if progress:
+                    progress(done, total)
+    except urllib.error.HTTPError as e:
+        tmp.unlink(missing_ok=True)
+        if e.code in (401, 403):
+            raise ApiError("Civitai wants you signed in for this download. Add a Civitai API key in "
+                           "Settings → Local engine (civitai.com → Account settings → API Keys).") from None
+        raise ApiError(f"Civitai download failed: HTTP {e.code}") from None
+    except (urllib.error.URLError, OSError) as e:
+        tmp.unlink(missing_ok=True)
+        raise ApiError(f"Civitai download failed: {getattr(e, 'reason', e)}") from None
+    except ApiError:
+        tmp.unlink(missing_ok=True)
+        raise
+    os.replace(tmp, dest)
+    return dest
+
+
+def fetch_bytes(url: str, timeout=20) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    ctx = ssl_context() if url.startswith("https") else None
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+        return r.read()
+
+
+# ----------------------------------------------------------------------------
 # Workers
 # ----------------------------------------------------------------------------
 
@@ -724,10 +1256,12 @@ class ImageWorker(QThread):
     # Errors that mean "streaming isn't available here", not "your request is bad".
     _NO_STREAM = ("HTTP 400", "HTTP 404", "HTTP 405", "HTTP 415", "HTTP 501")
 
-    def __init__(self, token, payloads, live=True):
+    def __init__(self, token, payloads, live=True, refs=None):
         super().__init__()
-        self.token, self.payloads, self.live = token, payloads, live
+        self.token, self.payloads, self.live, self.refs = token, payloads, live, refs
         self.cancelled = False
+        self._uploaded = None
+        self._refs_done: set[int] = set()
 
     def run(self):
         total = len(self.payloads)
@@ -738,6 +1272,13 @@ class ImageWorker(QThread):
             attempts = 0
             while True:
                 try:
+                    if payload.get("local"):
+                        imgs = self._generate_local(payload, i)
+                        break
+                    if self.refs and i not in self._refs_done:
+                        attach_references(payload, self.refs, self.token, self.progress.emit)
+                        self._refs_done.add(i)
+                        self.progress.emit(f"Generating image {i + 1} of {total}…")
                     imgs = self._generate(payload, i)
                     break
                 except ApiError as e:
@@ -767,6 +1308,22 @@ class ImageWorker(QThread):
                 self.image.emit(img, payload["parameters"]["seed"], i)
             if i + 1 < total and not self.cancelled:
                 time.sleep(1.0)  # be polite between sequential requests
+
+    def _generate_local(self, payload, index):
+        wf = payload["workflow"]
+        if payload.get("base_png") is not None:
+            if self._uploaded is None:
+                self.progress.emit("Sending the base image to ComfyUI…")
+                self._uploaded = comfy_upload(payload["url"], payload["base_png"])
+            wf["5"]["inputs"]["image"] = self._uploaded
+        total = len(self.payloads)
+        label = f"Image {index + 1} of {total} · " if total > 1 else ""
+
+        def prog(step, steps):
+            self.progress.emit(f"{label}Local engine: step {step} / {steps}")
+        imgs = comfy_run(payload["url"], wf, lambda: self.cancelled,
+                         on_preview=lambda b, s, t: self.preview.emit(b, s, t, index), on_progress=prog)
+        return imgs or None
 
     def _open(self, url, body, accept):
         """POST, switching base-image uploads to multipart if NovelAI rejects JSON."""
@@ -1066,6 +1623,7 @@ QSlider::sub-page:horizontal {{ background: {c['dim']}; border: 1px solid {c['fa
 QSlider::handle:horizontal {{ background: {c['text']}; width: 10px; margin: -6px 0; border: none; }}
 QSlider::handle:horizontal:disabled {{ background: {c['faint']}; }}
 QLabel#baseThumb {{ border: 1px dashed {c['dim']}; color: {c['dim']}; }}
+QFrame#refRow {{ border: 1px solid {c['faint']}; }}
 """
 
 
@@ -1079,6 +1637,7 @@ QLabel#dim {{ color: {c['dim']}; }}
 QPlainTextEdit#storyEditor {{ font-family: serif; font-size: 16px; }}
 QListWidget#tagPopup {{ border: 1px solid {c['accent']}; border-radius: 6px; outline: none; }}
 QLabel#baseThumb {{ border: 1px dashed {c['dim']}; border-radius: 6px; color: {c['dim']}; }}
+QFrame#refRow {{ border: 1px solid {c['faint']}; border-radius: 6px; }}
 """
 
 
@@ -1659,6 +2218,341 @@ class CharacterRow(QWidget):
         lay.addWidget(rm)
 
 
+def _png_b64(img: QImage) -> str:
+    buf = QBuffer()
+    buf.open(QIODevice.WriteOnly)
+    img.save(buf, "PNG")
+    return base64.b64encode(bytes(buf.data())).decode("ascii")
+
+
+def prepare_reference(data: bytes) -> dict:
+    """The two forms NovelAI wants: Precise Reference letterboxed onto one of its canvases
+    (black bars, nothing squashed); Vibe Transfer as an RGB PNG no bigger than 1536 px."""
+    img = QImage()
+    if not img.loadFromData(data):
+        raise ApiError("That file couldn't be read as an image.")
+    img = img.convertToFormat(QImage.Format_RGB888)
+    w, h = img.width(), img.height()
+    cw, ch = min(PRECISE_CANVASES, key=lambda c: abs(c[0] / c[1] - w / h))
+    scaled = img.scaled(cw, ch, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    canvas = QImage(cw, ch, QImage.Format_RGB888)
+    canvas.fill(QColor(0, 0, 0))
+    p = QPainter(canvas)
+    p.drawImage((cw - scaled.width()) // 2, (ch - scaled.height()) // 2, scaled)
+    p.end()
+    vibe = img if max(w, h) <= 1536 else img.scaled(1536, 1536, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    return {"precise": _png_b64(canvas), "vibe": _png_b64(vibe), "w": w, "h": h}
+
+
+class RefRow(QFrame):
+    """One reference image for Precise Reference or Vibe Transfer."""
+
+    def __init__(self, data: bytes, source: str, on_remove, on_change):
+        super().__init__()
+        self.setObjectName("refRow")
+        self.data, self.source = data, source
+        self.prepared = prepare_reference(data)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(4, 4, 4, 4)
+        thumb = QLabel()
+        pix = QPixmap()
+        pix.loadFromData(data)
+        thumb.setPixmap(pix.scaled(56, 56, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        thumb.setFixedSize(58, 58)
+        thumb.setAlignment(Qt.AlignCenter)
+        thumb.setToolTip(f"{self.prepared['w']}×{self.prepared['h']} · {source}")
+        lay.addWidget(thumb)
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        self.kind = QComboBox()
+        for name, key in REF_TYPES:
+            self.kind.addItem(name, key)
+        self.kind.setCurrentIndex(2)
+        self.kind.setToolTip("Character copies who it is; Style copies how it's drawn; or both.")
+        self.strength = QDoubleSpinBox()
+        self.second = QDoubleSpinBox()
+        for sb in (self.strength, self.second):
+            sb.setRange(0.0, 1.0)
+            sb.setSingleStep(0.05)
+            sb.setDecimals(2)
+            sb.valueChanged.connect(on_change)
+        self.kind_label, self.strength_label, self.second_label = QLabel("Type"), QLabel(), QLabel()
+        form.addRow(self.kind_label, self.kind)
+        form.addRow(self.strength_label, self.strength)
+        form.addRow(self.second_label, self.second)
+        lay.addLayout(form, 1)
+        rm = QToolButton()
+        rm.setText("✕")
+        rm.setToolTip("Remove this reference")
+        rm.clicked.connect(lambda: on_remove(self))
+        lay.addWidget(rm, 0, Qt.AlignTop)
+        self.mode = None
+
+    def set_mode(self, mode: str):
+        if mode == self.mode:
+            return
+        self.mode = mode
+        precise = mode == "precise"
+        self.kind.setVisible(precise)
+        self.kind_label.setVisible(precise)
+        self.strength_label.setText("Strength" if precise else "Reference strength")
+        self.second_label.setText("Fidelity" if precise else "Info extracted")
+        self.strength.setToolTip("How strongly the reference's look is copied. High values can also copy "
+                                 "its pose and expression." if precise else
+                                 "How much this image steers the result.")
+        self.second.setToolTip("How strictly it's enforced: high is hard to override with the prompt."
+                               if precise else "How much detail is taken from the image. Lower keeps "
+                               "mostly composition and colour. Changing it re-encodes the vibe (2 Anlas).")
+        self.strength.setValue(1.0 if precise else 0.6)
+        self.second.setValue(1.0)
+
+    def payload_item(self) -> dict:
+        if self.mode == "precise":
+            return {"image": self.prepared["precise"], "type": self.kind.currentData(),
+                    "strength": self.strength.value(), "fidelity": self.second.value()}
+        return {"image": self.prepared["vibe"], "strength": self.strength.value(), "info": self.second.value()}
+
+
+class LoraRow(QFrame):
+    """One LoRA for the local engine: which file, and how strongly."""
+
+    def __init__(self, names: list[str], on_remove, on_triggers, meta: dict):
+        super().__init__()
+        self.setObjectName("refRow")
+        self.meta = meta
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(4, 2, 4, 2)
+        self.combo = QComboBox()
+        self.combo.setEditable(True)
+        self.combo.setInsertPolicy(QComboBox.NoInsert)
+        self.combo.setMinimumContentsLength(18)
+        self.combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.strength = QDoubleSpinBox()
+        self.strength.setRange(-2.0, 3.0)
+        self.strength.setSingleStep(0.05)
+        self.strength.setDecimals(2)
+        self.strength.setValue(0.8)
+        self.strength.setToolTip("LoRA weight. 0.6–1.0 is typical; negative values push away from it.")
+        self.trig = QToolButton()
+        self.trig.setText("+tags")
+        self.trig.setToolTip("Add this LoRA's trigger words to the prompt")
+        self.trig.clicked.connect(lambda: on_triggers(self))
+        rm = QToolButton()
+        rm.setText("✕")
+        rm.clicked.connect(lambda: on_remove(self))
+        lay.addWidget(self.combo, 1)
+        lay.addWidget(self.strength)
+        lay.addWidget(self.trig)
+        lay.addWidget(rm)
+        self.set_names(names)
+        self.combo.currentTextChanged.connect(self._update_tip)
+
+    def set_names(self, names):
+        cur = self.name() if self.combo.count() else self.combo.currentText().strip()
+        self.combo.blockSignals(True)
+        self.combo.clear()
+        for n in names:
+            self.combo.addItem(local_display_name(n), n)
+        i = self.combo.findData(cur)
+        if i < 0 and cur:
+            i = self.combo.findText(cur)
+        if i >= 0:
+            self.combo.setCurrentIndex(i)
+        elif cur:
+            self.combo.setEditText(cur)
+        elif names:
+            self.combo.setCurrentIndex(0)
+        self.combo.blockSignals(False)
+        self._update_tip()
+
+    def name(self) -> str:
+        i = self.combo.findText(self.combo.currentText())
+        if i >= 0 and self.combo.itemData(i):
+            return self.combo.itemData(i)
+        return self.combo.currentText().strip()
+
+    def set_name(self, name: str):
+        i = self.combo.findData(name)
+        if i >= 0:
+            self.combo.setCurrentIndex(i)
+        else:
+            self.combo.setEditText(name)
+        self._update_tip()
+
+    def _update_tip(self, *_):
+        m = self.meta.get(self.name()) or {}
+        tip = self.name()
+        if m.get("base"):
+            tip += f"\nFor: {m['base']}"
+        if m.get("triggers"):
+            tip += "\nTrigger words: " + ", ".join(m["triggers"])
+        self.combo.setToolTip(tip)
+        self.trig.setEnabled(bool(m.get("triggers")))
+
+
+class CivitaiDialog(QDialog):
+    """Search Civitai for LoRAs (or paste a link) and download them into ComfyUI's LoRA folder."""
+
+    def __init__(self, win: "MainWindow", base_guess: str = "Any"):
+        super().__init__(win)
+        self.win, self.cfg = win, win.cfg
+        self.setWindowTitle("LoRAs from Civitai")
+        self.resize(900, 640)
+        self.downloaded: list[dict] = []
+        self._workers = []
+        self._thumbs: dict[str, QPixmap] = {}
+        lay = QVBoxLayout(self)
+        top = QHBoxLayout()
+        self.query = QLineEdit()
+        self.query.setPlaceholderText("Search LoRAs, or paste a civitai.com/models/… link")
+        self.query.returnPressed.connect(self.search)
+        self.base = QComboBox()
+        self.base.addItems(CIVITAI_BASE_MODELS)
+        self.base.setCurrentText(base_guess if base_guess in CIVITAI_BASE_MODELS else "Any")
+        self.base.setToolTip("Only show LoRAs made for this kind of checkpoint. Pick the one your "
+                             "local model is based on (Illustrious, Pony, SDXL…).")
+        self.mature = QCheckBox("Mature results")
+        self.mature.setChecked(self.cfg.get("civitai_nsfw", False))
+        go = QPushButton("Search")
+        go.clicked.connect(self.search)
+        top.addWidget(self.query, 1)
+        top.addWidget(self.base)
+        top.addWidget(self.mature)
+        top.addWidget(go)
+        lay.addLayout(top)
+        self.results = QListWidget()
+        self.results.setViewMode(QListWidget.IconMode)
+        self.results.setIconSize(QSize(150, 150))
+        self.results.setGridSize(QSize(190, 230))
+        self.results.setResizeMode(QListWidget.Adjust)
+        self.results.setMovement(QListWidget.Static)
+        self.results.setWordWrap(True)
+        self.results.currentItemChanged.connect(self.show_details)
+        self.results.itemDoubleClicked.connect(lambda *_: self.download())
+        lay.addWidget(self.results, 1)
+        self.details = QLabel("Search for a style, character or concept. Downloads go to your LoRA folder.")
+        self.details.setWordWrap(True)
+        self.details.setTextFormat(Qt.RichText)
+        self.details.setOpenExternalLinks(True)
+        self.details.setObjectName("dim")
+        lay.addWidget(self.details)
+        self.bar = QProgressBar()
+        self.bar.hide()
+        lay.addWidget(self.bar)
+        row = QHBoxLayout()
+        self.dl_btn = QPushButton("Download && add")
+        self.dl_btn.setObjectName("generate")
+        self.dl_btn.setEnabled(False)
+        self.dl_btn.clicked.connect(self.download)
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        row.addStretch(1)
+        row.addWidget(self.dl_btn)
+        row.addWidget(close)
+        lay.addLayout(row)
+        if not self.cfg.get("comfy_lora_dir"):
+            self.details.setText("⚠ Set your LoRA folder first: Settings → Local engine. "
+                                 "You can still search.")
+
+    def _run(self, fn, *args, ok=None, err=None):
+        w = CallWorker(fn, *args)
+        self._workers.append(w)
+        w.result.connect(ok or (lambda _r: None))
+        w.failed.connect(err or (lambda m: self.details.setText(f"❌ {html.escape(m)}")))
+        w.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
+        w.start()
+
+    def search(self):
+        q = self.query.text().strip()
+        token = self.cfg.get("civitai_token", "")
+        self.cfg.set("civitai_nsfw", self.mature.isChecked())
+        self.details.setText("Searching Civitai…")
+        self.results.clear()
+        if "civitai.com" in q or q.isdigit():
+            self._run(civitai_lookup, q, token, ok=lambda it: self.show_results([it]))
+        else:
+            self._run(civitai_search, q, self.base.currentText(), self.mature.isChecked(), token,
+                      ok=self.show_results)
+
+    def show_results(self, items):
+        self.results.clear()
+        if not items:
+            self.details.setText("Nothing found. Try other words or another base model.")
+            return
+        for it in items:
+            li = QListWidgetItem(f"{it['name']}\n{it['base']} · ⬇{fmt_count(it['downloads'])}")
+            li.setData(Qt.UserRole, it)
+            li.setToolTip(it["name"])
+            self.results.addItem(li)
+            if it.get("image"):
+                self._load_thumb(li, it["image"])
+        self.details.setText(f"{len(items)} result(s). Pick one to see details; double-click to download.")
+        self.results.setCurrentRow(0)
+
+    def _load_thumb(self, li, url):
+        # Civitai image URLs accept a width hint, which keeps thumbnails small.
+        small = url.replace("/original=true/", "/width=300/") if "/original=true/" in url else url
+
+        def done(data, li=li):
+            pix = QPixmap()
+            if pix.loadFromData(data):
+                try:
+                    li.setIcon(QIcon(pix.scaled(150, 150, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
+                except RuntimeError:
+                    pass
+        self._run(fetch_bytes, small, ok=done, err=lambda _m: None)
+
+    def show_details(self, cur, _prev=None):
+        it = cur.data(Qt.UserRole) if cur else None
+        self.dl_btn.setEnabled(bool(it))
+        if not it:
+            return
+        size = (f"{it['size_kb'] / 1024:.0f} MB" if it.get("size_kb", 0) >= 1024 else "under 1 MB") if it.get("size_kb") else "size unknown"
+        trig = ", ".join(html.escape(t) for t in it["triggers"]) or "none listed"
+        self.details.setText(
+            f"<b>{html.escape(it['name'])}</b> — {html.escape(it['version'])} · for <b>{html.escape(it['base'])}</b>"
+            f" · {size} · <a href='{html.escape(it['page'])}'>open on Civitai</a><br>"
+            f"Trigger words: {trig}<br>File: {html.escape(it['file'])}")
+
+    def download(self):
+        cur = self.results.currentItem()
+        it = cur.data(Qt.UserRole) if cur else None
+        folder = self.cfg.get("comfy_lora_dir", "")
+        if not it:
+            return
+        if not folder:
+            self.details.setText("⚠ Set your LoRA folder first: Settings → Local engine.")
+            return
+        self.dl_btn.setEnabled(False)
+        self.bar.setRange(0, 0)
+        self.bar.show()
+        self._sig = _ProgressRelay()
+        self._sig.progress.connect(lambda d, t: (self.bar.setRange(0, max(1, t // 1024)),
+                                                 self.bar.setValue(d // 1024)) if t else None)
+
+        def ok(path, it=it):
+            self.bar.hide()
+            self.dl_btn.setEnabled(True)
+            meta = dict(self.cfg.get("lora_meta", {}))
+            info = {"name": it["name"], "base": it["base"], "triggers": it["triggers"], "page": it["page"]}
+            meta[path.name] = info
+            self.cfg.set("lora_meta", meta)
+            self.cfg.save()
+            self.downloaded.append({"file": path.name, **info})
+            self.details.setText(f"✅ Saved <b>{html.escape(path.name)}</b>. It's added to your LoRA list.")
+
+        def err(m):
+            self.bar.hide()
+            self.dl_btn.setEnabled(True)
+            self.details.setText(f"❌ {html.escape(m)}")
+        self._run(civitai_download, it, folder, self.cfg.get("civitai_token", ""), self._sig.progress.emit,
+                  ok=ok, err=err)
+
+
+class _ProgressRelay(QObject):
+    progress = Signal(object, object)
+
+
 HEADINGS: list = []      # (label, base text) — reworded when the theme changes
 
 
@@ -1835,7 +2729,7 @@ class ImageTab(QWidget):
         self.negative = QPlainTextEdit()
         self.negative.setMinimumHeight(70)
         form.addWidget(self.negative)
-        model_fn = lambda: self.model.currentData()  # noqa: E731
+        model_fn = self.tag_model
         self.completers = [TagCompleter(win, self.prompt, model_fn),
                            TagCompleter(win, self.negative, model_fn)]
 
@@ -1878,6 +2772,58 @@ class ImageTab(QWidget):
         bb.addLayout(sf)
         self.strength.valueChanged.connect(self.update_cost)
         form.addWidget(self.base_box)
+
+        # references (NovelAI): Precise Reference or Vibe Transfer
+        self.refs: list[RefRow] = []
+        self.refs_box = QGroupBox("References (V4.5)")
+        rb = QVBoxLayout(self.refs_box)
+        self.ref_mode = QComboBox()
+        self.ref_mode.addItem("Precise Reference — keep a character or style", "precise")
+        self.ref_mode.addItem("Vibe Transfer — borrow the overall feel", "vibe")
+        self.ref_mode.setToolTip("NovelAI's stand-ins for LoRAs. They can't be combined: pick one.")
+        rb.addWidget(self.ref_mode)
+        self.ref_list = QVBoxLayout()
+        rb.addLayout(self.ref_list)
+        rrow = QHBoxLayout()
+        self.ref_add = QPushButton("+ Add image…")
+        self.ref_add.clicked.connect(self.add_reference_file)
+        rrow.addWidget(self.ref_add)
+        rrow.addStretch(1)
+        rb.addLayout(rrow)
+        self.ref_note = QLabel()
+        self.ref_note.setWordWrap(True)
+        self.ref_note.setObjectName("dim")
+        rb.addWidget(self.ref_note)
+        self.ref_mode.currentIndexChanged.connect(self.refresh_refs)
+        form.addWidget(self.refs_box)
+
+        # LoRAs (local engine)
+        self.loras: list[LoraRow] = []
+        self.local_models: dict = {"checkpoints": [], "loras": []}
+        self.lora_box = QGroupBox("LoRAs (local engine)")
+        lb = QVBoxLayout(self.lora_box)
+        self.lora_list = QVBoxLayout()
+        lb.addLayout(self.lora_list)
+        lrow = QHBoxLayout()
+        add_lora = QPushButton("+ Add LoRA")
+        add_lora.clicked.connect(lambda: self.add_lora())
+        civ = QPushButton("Browse Civitai…")
+        civ.setToolTip("Find LoRAs on Civitai and download them straight into ComfyUI")
+        civ.clicked.connect(self.browse_civitai)
+        ref = QToolButton()
+        ref.setText("⟳")
+        ref.setToolTip("Reload checkpoints and LoRAs from ComfyUI")
+        ref.clicked.connect(lambda: self.refresh_local(quiet=False))
+        lrow.addWidget(add_lora)
+        lrow.addWidget(civ)
+        lrow.addStretch(1)
+        lrow.addWidget(ref)
+        lb.addLayout(lrow)
+        self.lora_note = QLabel("Stack as many as you like. Weights around 0.6–1.0 are typical.")
+        self.lora_note.setWordWrap(True)
+        self.lora_note.setObjectName("dim")
+        lb.addWidget(self.lora_note)
+        form.addWidget(self.lora_box)
 
         # characters
         self.char_box = QGroupBox("Characters (V4 and newer)")
@@ -1958,6 +2904,12 @@ class ImageTab(QWidget):
         sl.addRow("Seed", seedrow)
         sl.addRow("Images", self.count)
         sl.addRow("", self.variety)
+        self.clip_skip = QSpinBox()
+        self.clip_skip.setRange(1, 4)
+        self.clip_skip.setToolTip("CLIP skip for the local engine. Pony models usually want 2; "
+                                  "most Illustrious/NoobAI models 1 or 2.")
+        sl.addRow("CLIP skip", self.clip_skip)
+        self._sampling_form = sl
         form.addWidget(smp)
 
         self.opus_free = QCheckBox("Keep within Opus free-generation limits")
@@ -2126,6 +3078,8 @@ class ImageTab(QWidget):
     # ---- settings
     def load_settings(self):
         s = self.cfg.get("image", {})
+        if is_local(s.get("model")):
+            self.add_local_placeholder(s["model"])
         idx = self.model.findData(s.get("model", "nai-diffusion-4-5-full"))
         self.model.setCurrentIndex(max(idx, 0))
         self.on_model_changed(force=True)
@@ -2158,6 +3112,12 @@ class ImageTab(QWidget):
             row = self.add_character()
             row.prompt.setText(c.get("prompt", ""))
             row.uc.setText(c.get("uc", ""))
+        self.clip_skip.setValue(s.get("clip_skip", 2))
+        self.ref_mode.setCurrentIndex(max(0, self.ref_mode.findData(s.get("ref_mode", "precise"))))
+        for lo in s.get("loras", []):
+            row = self.add_lora()
+            row.set_name(lo.get("name", ""))
+            row.strength.setValue(lo.get("strength", 0.8))
 
     def store_settings(self):
         self.cfg.set("image", {
@@ -2175,21 +3135,206 @@ class ImageTab(QWidget):
             "live": self.live.isChecked(),
             "strength": self.strength.value(), "noise": self.noise.value(),
             "characters": [{"prompt": r.prompt.text(), "uc": r.uc.text()} for r in self.characters],
+            "clip_skip": self.clip_skip.value(),
+            "ref_mode": self.ref_mode.currentData(),
+            "loras": [{"name": r.name(), "strength": r.strength.value()} for r in self.loras if r.name()],
         })
 
     # ---- UI reactions
     def on_model_changed(self, *_args, force=False):
-        model = self.model.currentData()
-        family = "v4" if is_v4_plus(model) else "v3"
+        model = self.model.currentData() or ""
+        local = is_local(model)
+        family = "local" if local else "v4" if is_v4_plus(model) else "v3"
+        defaults = {"v4": (QUALITY_V4, UC_V4), "v3": (QUALITY_V3, UC_V3), "local": (QUALITY_LOCAL, UC_LOCAL)}
+        self.char_box.setVisible(not local)
         self.char_box.setEnabled(family == "v4")
+        self.refs_box.setVisible(not local)
+        self.lora_box.setVisible(local)
+        self.opus_free.setVisible(not local)
+        self._sampling_form.setRowVisible(self.variety, not local)
+        self._sampling_form.setRowVisible(self.clip_skip, local)
+        self._sampling_form.setRowVisible(self.rescale, not local)
         if family != self._last_family or force:
-            old_q = QUALITY_V3 if self._last_family == "v3" else QUALITY_V4
-            old_uc = UC_V3 if self._last_family == "v3" else UC_V4
+            old_q, old_uc = defaults.get(self._last_family or "v4")
+            q, uc = defaults[family]
             if force or self.quality_tags.text().strip() in ("", old_q):
-                self.quality_tags.setText(QUALITY_V4 if family == "v4" else QUALITY_V3)
+                self.quality_tags.setText(q)
             if force or self.negative.toPlainText().strip() in ("", old_uc):
-                self.negative.setPlainText(UC_V4 if family == "v4" else UC_V3)
+                self.negative.setPlainText(uc)
             self._last_family = family
+        if local:
+            self.cfg.set("last_local_model", model)
+        self.refresh_refs()
+
+    def tag_model(self) -> str:
+        """Model to ask NovelAI for tag suggestions (local checkpoints use Danbooru tags too)."""
+        m = self.model.currentData() or ""
+        return "nai-diffusion-4-5-full" if is_local(m) or m.startswith("nai-diffusion-5") else m
+
+    # ---- local engine (ComfyUI)
+    def add_local_placeholder(self, model_id: str):
+        if self.model.findData(model_id) >= 0:
+            return
+        if not any(is_local(self.model.itemData(i)) for i in range(self.model.count())):
+            self.model.insertSeparator(self.model.count())
+        self.model.addItem(f"Local · {local_display_name(model_id[len(LOCAL_PREFIX):])}", model_id)
+
+    def refresh_local(self, quiet=True):
+        if not self.cfg.get("comfy_enabled"):
+            if not quiet:
+                self.win.error("Local engine is off", "Turn it on in Settings → Local engine and enter "
+                               "your ComfyUI address.")
+            return
+        url = self.cfg.get("comfy_url", COMFY_DEFAULT_URL)
+        w = CallWorker(comfy_models, url)
+        self._local_worker = w
+        w.result.connect(lambda res: self.set_local_models(res, quiet))
+        w.failed.connect(lambda m: None if quiet else self.win.error("Local engine", m))
+        w.start()
+
+    def set_local_models(self, res: dict, quiet=True):
+        self.local_models = res
+        cur = self.model.currentData()
+        self.model.blockSignals(True)
+        for i in reversed(range(self.model.count())):
+            if is_local(self.model.itemData(i)) or (self.model.itemData(i) is None and i > 0
+                                                     and self.model.itemText(i) == ""):
+                self.model.removeItem(i)
+        for ck in res.get("checkpoints", []):
+            self.add_local_placeholder(LOCAL_PREFIX + ck)
+        if is_local(cur) and self.model.findData(cur) < 0:
+            self.add_local_placeholder(cur)          # keep the selection even if it vanished
+        idx = self.model.findData(cur)
+        self.model.setCurrentIndex(max(idx, 0))
+        self.model.blockSignals(False)
+        for r in self.loras:
+            r.set_names(res.get("loras", []))
+        if not quiet:
+            self.win.flash(f"Local engine: {len(res.get('checkpoints', []))} checkpoint(s), "
+                           f"{len(res.get('loras', []))} LoRA(s).")
+        self.on_model_changed()
+
+    def add_lora(self, name: str = "") -> LoraRow:
+        row = LoraRow(self.local_models.get("loras", []), self.remove_lora, self.lora_triggers,
+                      self.cfg.get("lora_meta", {}))
+        if name:
+            row.set_name(name)
+        self.loras.append(row)
+        self.lora_list.addWidget(row)
+        return row
+
+    def remove_lora(self, row):
+        self.loras.remove(row)
+        row.setParent(None)
+        row.deleteLater()
+
+    def lora_triggers(self, row):
+        m = (self.cfg.get("lora_meta", {}) or {}).get(row.name()) or {}
+        words = [w for w in m.get("triggers", []) if w.lower() not in self.prompt.toPlainText().lower()]
+        if not words:
+            self.win.flash("Its trigger words are already in the prompt." if m.get("triggers") else
+                           "No trigger words known for this LoRA.")
+            return
+        text = self.prompt.toPlainText().rstrip().rstrip(",")
+        self.prompt.setPlainText((text + ", " if text else "") + ", ".join(words))
+
+    def base_model_guess(self) -> str:
+        name = (self.model.currentData() or "").lower()
+        for key, label in (("pony", "Pony"), ("illustrious", "Illustrious"), ("noob", "NoobAI"),
+                           ("flux", "Flux.1 D"), ("sd15", "SD 1.5"), ("1.5", "SD 1.5"), ("xl", "SDXL 1.0")):
+            if key in name:
+                return label
+        return "Illustrious" if is_local(name) else "Any"
+
+    def browse_civitai(self):
+        dlg = CivitaiDialog(self.win, self.base_model_guess())
+        dlg.exec()
+        if dlg.downloaded:
+            for d in dlg.downloaded:
+                if d["file"] not in self.local_models.setdefault("loras", []):
+                    self.local_models["loras"].append(d["file"])
+            for r in self.loras:
+                r.meta = self.cfg.get("lora_meta", {})
+                r.set_names(self.local_models["loras"])
+            for d in dlg.downloaded:
+                self.add_lora(d["file"])
+            self.refresh_local(quiet=True)
+
+    # ---- references (NovelAI)
+    def add_reference_file(self):
+        fns, _ = QFileDialog.getOpenFileNames(self, "Choose reference images", str(self.output_dir()),
+                                              "Images (*.png *.jpg *.jpeg *.webp *.bmp)")
+        for fn in fns:
+            try:
+                self.add_reference(Path(fn).read_bytes(), Path(fn).name)
+            except OSError as e:
+                self.win.error("Couldn't open image", str(e))
+
+    def add_reference(self, data: bytes, source: str):
+        mode = self.ref_mode.currentData()
+        if len(self.refs) >= MAX_REFS[mode]:
+            self.win.flash(f"Up to {MAX_REFS[mode]} references here.")
+            return
+        try:
+            row = RefRow(data, source, self.remove_reference, self.update_cost)
+        except ApiError as e:
+            self.win.error("Can't use that image", str(e))
+            return
+        row.set_mode(mode)
+        self.refs.append(row)
+        self.ref_list.addWidget(row)
+        self.refresh_refs()
+        self.win.flash("Reference added." + ("" if self.refs_supported() else
+                                            " It'll be used when you pick a V4.5 model."))
+
+    def remove_reference(self, row):
+        self.refs.remove(row)
+        row.setParent(None)
+        row.deleteLater()
+        self.refresh_refs()
+
+    def refs_supported(self) -> bool:
+        m = self.model.currentData() or ""
+        return supports_precise(m) if self.ref_mode.currentData() == "precise" else supports_vibe(m)
+
+    def refresh_refs(self, *_):
+        mode = self.ref_mode.currentData()
+        for r in self.refs:
+            r.set_mode(mode)
+        m = self.model.currentData() or ""
+        if not self.refs_supported():
+            where = "V4.5 models" if mode == "precise" else "V4 and V4.5 models"
+            note = (f"⚠ Only works with {where} — NovelAI hasn't added it to "
+                    f"{'V5' if m.startswith('nai-diffusion-5') else 'this model'} yet. "
+                    + ("These references are ignored until you switch." if self.refs else ""))
+        elif mode == "precise":
+            note = (f"Copies a character, a style, or both. Adds about {PRECISE_COST} Anlas per image for each "
+                    "reference. Several character references blend into one person.")
+        else:
+            note = (f"Borrows colours, mood and style. Each new image costs {VIBE_ENCODE_COST} Anlas to encode "
+                    "once; after that it's free.")
+        self.ref_note.setText(note)
+        self.ref_add.setEnabled(len(self.refs) < MAX_REFS[mode])
+        self.update_cost()
+
+    def refs_payload(self) -> dict | None:
+        if not self.refs or not self.refs_supported():
+            return None
+        return {"mode": self.ref_mode.currentData(), "items": [r.payload_item() for r in self.refs]}
+
+    def refs_summary(self) -> dict | None:
+        refs = self.refs_payload()
+        if not refs:
+            return None
+        new = 0
+        if refs["mode"] == "vibe":
+            model = self.model.currentData()
+            new = sum(not vibe_is_cached(it["image"], it["info"], model) for it in refs["items"])
+        return {"mode": refs["mode"], "count": len(refs["items"]), "new_vibes": new}
+
+    def use_current_as_reference(self):
+        if self.current_bytes:
+            self.add_reference(self.current_bytes, f"seed {self.current_seed}")
 
     def on_preset_changed(self):
         w, h = self.size_preset.currentData()
@@ -2214,7 +3359,7 @@ class ImageTab(QWidget):
             self.win.flash("Up to 6 characters are supported here.")
             return self.characters[-1]
         row = CharacterRow(self.remove_character)
-        model_fn = lambda: self.model.currentData()  # noqa: E731
+        model_fn = self.tag_model
         TagCompleter(self.win, row.prompt, model_fn)
         TagCompleter(self.win, row.uc, model_fn)
         self.characters.append(row)
@@ -2335,6 +3480,7 @@ class ImageTab(QWidget):
             return
         m = QMenu(self)
         m.addAction("Use as base image (img2img)", self.use_current_as_base)
+        m.addAction("Use as reference (Precise / Vibe)", self.use_current_as_reference)
         m.addAction("Reuse seed", self.reuse_seed)
         m.addSeparator()
         self.fill_image_menu(m)
@@ -2378,6 +3524,8 @@ class ImageTab(QWidget):
     # ---- cost
     def effective_settings(self):
         """Width, height and steps actually sent (after the Opus free-limit caps)."""
+        if is_local(self.model.currentData()):
+            return self.width_.value() // 8 * 8, self.height_.value() // 8 * 8, self.steps.value()
         w, h = self.width_.value() // 64 * 64, self.height_.value() // 64 * 64
         steps = self.steps.value()
         if self.opus_free.isChecked():
@@ -2391,9 +3539,12 @@ class ImageTab(QWidget):
         if self.worker and self.worker.isRunning():
             return
         w, h, steps = self.effective_settings()
-        est = estimate_anlas(self.model.currentData(), w, h, steps, self.count.value(),
+        if not hasattr(self, "refs"):
+            return
+        est = estimate_anlas(self.model.currentData() or "", w, h, steps, self.count.value(),
                              self.win.account_data,
-                             self.strength.value() if self.base else None)
+                             self.strength.value() if self.base else None,
+                             refs=None if is_local(self.model.currentData()) else self.refs_summary())
         self._estimate = est
         self.gen_btn.setText(f"Generate  ·  {est['label']}")
         self.gen_btn.setToolTip(est["detail"])
@@ -2410,8 +3561,9 @@ class ImageTab(QWidget):
     def generate(self):
         if self.worker and self.worker.isRunning():
             return
-        token = self.win.require_token()
-        if not token:
+        local = is_local(self.model.currentData())
+        token = "" if local else self.win.require_token()
+        if not local and not token:
             return
         prompt = self.prompt.toPlainText().strip()
         if not prompt:
@@ -2430,8 +3582,31 @@ class ImageTab(QWidget):
             base_seed %= 4294967296
         chars = [{"prompt": r.prompt.text().strip(), "uc": r.uc.text().strip()} for r in self.characters]
         base = self.base_payload(w, h)
+        refs = None if local else self.refs_payload()
+        if not local and self.refs and not refs:
+            self.win.flash("References left out: this model doesn't support them.")
         payloads = []
-        for i in range(self.count.value()):
+        extra_meta = ""
+        if local:
+            if not self.cfg.get("comfy_enabled"):
+                self.win.error("Local engine is off", "Turn it on in Settings → Local engine.")
+                return
+            url = self.cfg.get("comfy_url", COMFY_DEFAULT_URL)
+            loras = [{"name": r.name(), "strength": r.strength.value()} for r in self.loras if r.name()]
+            base_png = base64.b64decode(base["image"]) if base else None
+            for i in range(self.count.value()):
+                seed = (base_seed + i) % 4294967296 if base_seed is not None else random.randint(0, 4294967295)
+                wf = build_comfy_workflow(model[len(LOCAL_PREFIX):], loras, prompt,
+                                          self.negative.toPlainText().strip(), w, h, steps,
+                                          self.scale.value(), sampler, self.schedule.currentText(), seed,
+                                          self.clip_skip.value(), base_name="" if base else None,
+                                          denoise=base["strength"] if base else 1.0)
+                payloads.append({"local": True, "url": url, "workflow": wf, "base_png": base_png,
+                                 "parameters": {"seed": seed, "steps": steps}})
+            if loras:
+                extra_meta = " · LoRA " + ", ".join(f"{local_display_name(lo['name'])} {lo['strength']:.2f}"
+                                                    for lo in loras)
+        for i in range(0 if local else self.count.value()):
             seed = (base_seed + i) % 4294967296 if base_seed is not None else random.randint(0, 4294967295)
             payloads.append(build_image_payload(
                 model, prompt, self.negative.toPlainText().strip(), w, h, steps,
@@ -2441,7 +3616,7 @@ class ImageTab(QWidget):
         self.update_cost()
         self.store_settings()
         self.win.cfg.save()
-        self.worker = ImageWorker(token, payloads, live=self.live.isChecked())
+        self.worker = ImageWorker(token, payloads, live=self.live.isChecked(), refs=refs)
         self.worker.image.connect(self.on_image)
         self.worker.preview.connect(self.on_preview)
         self.worker.progress.connect(self.win.status)
@@ -2454,13 +3629,15 @@ class ImageTab(QWidget):
         self._batch = {"id": len(self.batches) + 1, "images": [], "item": None, "selected": 0,
                        "size": len(payloads),
                        "meta": f"{self.model.currentText()} · {w}×{h} · {steps} steps" + (
-                           f" · img2img (strength {base['strength']:.2f}, noise {base['noise']:.2f})"
-                           if base else ""),
+                           f" · img2img (strength {base['strength']:.2f}"
+                           + (")" if local else f", noise {base['noise']:.2f})") if base else "")
+                       + extra_meta + (f" · {len(refs['items'])} {'vibe' if refs['mode'] == 'vibe' else 'reference'}(s)"
+                                       if refs else ""),
                        "estimate": self._estimate["label"]}
-        self._anlas_before = (self.win.account_data or {}).get("anlas")
+        self._anlas_before = None if local else (self.win.account_data or {}).get("anlas")
         self.step_bar.setRange(0, steps)
         self.step_bar.setValue(0)
-        self.step_bar.setFormat("Waiting for NovelAI…")
+        self.step_bar.setFormat("Waiting for ComfyUI…" if local else "Waiting for NovelAI…")
         self.step_bar.setVisible(self.live.isChecked())
         self.win.busy("image", True)
         if not self.view.has_image:
@@ -4018,6 +5195,53 @@ class SettingsDialog(QDialog):
         dpl.addWidget(self.da_box)
         dpl.addStretch(1)
         self.pages.addTab(da_page, "DeviantArt")
+
+        # Local engine (ComfyUI)
+        local_page = QWidget()
+        ll = QVBoxLayout(local_page)
+        intro2 = QLabel(
+            "Run your own Stable Diffusion checkpoints <b>with LoRAs from Civitai</b>, like PixAI, on your "
+            "own GPU through <a href='https://github.com/comfyanonymous/ComfyUI'>ComfyUI</a>. Your local "
+            "checkpoints then appear in the Images tab's Model list as <b>Local · …</b>. No Anlas used.<br>"
+            "To use it from your phone, start ComfyUI with <code>--listen</code> and enter this "
+            "computer's address (e.g. <code>http://192.168.1.20:8188</code>) in the Android app.")
+        intro2.setWordWrap(True)
+        intro2.setTextFormat(Qt.RichText)
+        intro2.setOpenExternalLinks(True)
+        ll.addWidget(intro2)
+        lf = QFormLayout()
+        self.comfy_on = QCheckBox("Use the local engine")
+        self.comfy_on.setChecked(cfg.get("comfy_enabled", False))
+        lf.addRow("", self.comfy_on)
+        crow = QHBoxLayout()
+        self.comfy_url = QLineEdit(cfg.get("comfy_url", COMFY_DEFAULT_URL))
+        self.comfy_url.setPlaceholderText(COMFY_DEFAULT_URL)
+        ctest = QPushButton("Test")
+        ctest.clicked.connect(self.test_comfy)
+        crow.addWidget(self.comfy_url, 1)
+        crow.addWidget(ctest)
+        lf.addRow("ComfyUI address", crow)
+        lrow = QHBoxLayout()
+        self.lora_dir = QLineEdit(cfg.get("comfy_lora_dir", ""))
+        self.lora_dir.setPlaceholderText("e.g. ~/ComfyUI/models/loras")
+        self.lora_dir.setToolTip("Where Civitai downloads go. Use ComfyUI's models/loras folder.")
+        lbrowse = QPushButton("Browse…")
+        lbrowse.clicked.connect(lambda: self.lora_dir.setText(
+            QFileDialog.getExistingDirectory(self, "ComfyUI's LoRA folder", self.lora_dir.text() or str(Path.home()))
+            or self.lora_dir.text()))
+        lrow.addWidget(self.lora_dir, 1)
+        lrow.addWidget(lbrowse)
+        lf.addRow("LoRA folder", lrow)
+        self.civ_token = QLineEdit(cfg.get("civitai_token", ""))
+        self.civ_token.setEchoMode(QLineEdit.Password)
+        self.civ_token.setPlaceholderText("optional — some downloads need it (civitai.com → Account → API Keys)")
+        lf.addRow("Civitai API key", self.civ_token)
+        ll.addLayout(lf)
+        self.comfy_result = QLabel("")
+        self.comfy_result.setWordWrap(True)
+        ll.addWidget(self.comfy_result)
+        ll.addStretch(1)
+        self.pages.addTab(local_page, "Local engine")
         if focus_deviantart:
             self.pages.setCurrentIndex(1)
         self._linker = None
@@ -4087,8 +5311,24 @@ class SettingsDialog(QDialog):
         self._w.failed.connect(lambda m: self.result.setText(f"❌ {m}"))
         self._w.start()
 
+    def test_comfy(self):
+        self.comfy_result.setText("Connecting…")
+        self._cw = CallWorker(comfy_models, self.comfy_url.text().strip() or COMFY_DEFAULT_URL)
+        self._cw.result.connect(lambda r: self.comfy_result.setText(
+            f"✅ Connected — {len(r['checkpoints'])} checkpoint(s), {len(r['loras'])} LoRA(s)."
+            + ("" if r["checkpoints"] else " Put a checkpoint in ComfyUI's models/checkpoints folder.")))
+        self._cw.failed.connect(lambda m: self.comfy_result.setText(f"❌ {html.escape(m)}"))
+        self._cw.start()
+
     def accept(self):
         cfg = self.win.cfg
+        local_before = (cfg.get("comfy_enabled"), cfg.get("comfy_url"))
+        cfg.set("comfy_enabled", self.comfy_on.isChecked())
+        cfg.set("comfy_url", self.comfy_url.text().strip() or COMFY_DEFAULT_URL)
+        cfg.set("comfy_lora_dir", self.lora_dir.text().strip())
+        cfg.set("civitai_token", self.civ_token.text().strip())
+        if cfg.get("comfy_enabled") and (cfg.get("comfy_enabled"), cfg.get("comfy_url")) != local_before:
+            QTimer.singleShot(0, lambda: self.win.image_tab.refresh_local(quiet=False))
         cfg.set("token", self.token.text().strip())
         cfg.set("output_dir", self.outdir.text().strip())
         cfg.set("autosave", self.autosave.isChecked())
@@ -4524,6 +5764,7 @@ class MainWindow(QMainWindow):
 
     def _after_boot(self):
         QTimer.singleShot(1200, self.updates.startup)
+        QTimer.singleShot(400, lambda: self.image_tab.refresh_local(quiet=True))
         if self.cfg.get("token"):
             QTimer.singleShot(200, lambda: self.refresh_account(quiet=True))
         else:
