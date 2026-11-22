@@ -130,7 +130,7 @@ class ImagesState(private val app: AppState) {
     private var tImg = 0L
     private var ticker: Job? = null
 
-    private fun setWaiting(on: Boolean) { waiting = on; app.busy("image_wait", on) }
+    private fun markWaiting(on: Boolean) { waiting = on; app.busy("image_wait", on) }
     private var nextId = 1
 
     fun local() = Comfy.isLocal(model)
@@ -237,7 +237,7 @@ class ImagesState(private val app: AppState) {
         val anlasBefore = if (isLocal) null else app.account?.anlas
         running = true; cancelled = false
         t0 = System.currentTimeMillis(); tImg = t0
-        setWaiting(true)
+        markWaiting(true)
         ticker?.cancel()
         ticker = app.scope.launch {
             while (true) {
@@ -272,7 +272,7 @@ class ImagesState(private val app: AppState) {
                             Comfy.run(urlNow, wf, { cancelled }, { bytes, step, total ->
                                 val bmp = Storage.imageBitmap(bytes)
                                 app.scope.launch {
-                                    if (bmp != null) { preview = bmp; setWaiting(false) }
+                                    if (bmp != null) { preview = bmp; markWaiting(false) }
                                     stepFrac = step.toFloat() / maxOf(1, total)
                                     stepText = (if (n > 1) "Image ${i + 1} of $n · " else "") + "Step $step / $total"
                                 }
@@ -297,7 +297,7 @@ class ImagesState(private val app: AppState) {
                                 NovelAI.generate(token, pl, liveNow, { cancelled }) { bytes, step, total ->
                                     val bmp = Storage.imageBitmap(bytes)
                                     app.scope.launch {
-                                        if (bmp != null) { preview = bmp; setWaiting(false) }
+                                        if (bmp != null) { preview = bmp; markWaiting(false) }
                                         stepFrac = step.toFloat() / maxOf(1, total)
                                         stepText = (if (n > 1) "Image ${i + 1} of $n · " else "") + "Step $step / $total"
                                     }
@@ -337,7 +337,7 @@ class ImagesState(private val app: AppState) {
                 app.error("Image generation failed", if (e is ApiError) e.message ?: "" else "${e.javaClass.simpleName}: ${e.message}")
             } finally {
                 running = false; preview = null
-                ticker?.cancel(); setWaiting(false)
+                ticker?.cancel(); markWaiting(false)
                 batch.secs = (System.currentTimeMillis() - t0) / 1000.0
                 app.busy("image", false)
             }
@@ -348,7 +348,7 @@ class ImagesState(private val app: AppState) {
         val now = System.currentTimeMillis()
         val gi = GenImage(bytes, Storage.imageBitmap(bytes), sd, secs = (now - tImg) / 1000.0)
         tImg = now
-        if (i + 1 < n) setWaiting(true)
+        if (i + 1 < n) markWaiting(true)
         if (autosave) gi.uri = withContext(Dispatchers.IO) {
             Storage.saveImage(app.context, bytes, SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + "_$sd")
         }
