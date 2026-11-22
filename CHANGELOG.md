@@ -1,0 +1,36 @@
+# Changelog
+
+## 1.7.0
+- **Renamed to Gerät** (was NovelAI Desktop). Settings, prompts, tokens and the DeviantArt link carry over automatically; the old menu entry is replaced.
+- Updates now come from this repo's GitHub Releases.
+
+## 1.6.1
+- Updater can read releases from a private GitHub repo (with a read-only token).
+
+## 1.6.0
+- Built-in updater: finds newer versions in Downloads or on GitHub Releases; one click to install and restart.
+- Version shown in the title bar and status bar; "What's new" after each update.
+
+## 1.5.0
+- Stitch tab: join images vertically or side by side, lossless PNG export.
+- Upload to DeviantArt (Sta.sh or gallery) with AI labelling and NoAI.
+
+## 1.4.0
+- img2img: use any image as a base with Strength and Noise.
+
+## 1.3.0
+- Tag suggestions while typing prompts.
+- Retro terminal themes (green / amber), scanlines, boot screen.
+- CRT static when switching between images in a batch.
+
+## 1.2.0
+- Anlas cost on the Generate button, with the actual amount used afterwards.
+- Batches grouped in history.
+- Zoomable, pannable image viewer.
+
+## 1.1.0
+- Live step-by-step preview while generating.
+- Fix: seeds above 2³¹ were saved incorrectly.
+
+## 1.0.0
+- First version: image generation, story writing and chat with NovelAI.

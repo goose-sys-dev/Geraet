@@ -1,0 +1,4851 @@
+#!/usr/bin/env python3
+"""Gerät — a small native Linux client for NovelAI.
+
+Image generation (V3 → V5), story continuation and chat through your own
+NovelAI subscription. Your persistent API token is stored only on this
+machine, in ~/.config/geraet/config.json (readable only by you).
+
+Run with --install to add it to your application menu, --uninstall to remove.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import html
+import io
+import json
+import math
+import os
+import random
+import shutil
+import ssl
+import stat
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from pathlib import Path
+
+from PySide6.QtCore import (QBuffer, QIODevice, QObject, QSize, QStandardPaths, Qt, QThread, QTimer,
+                            QUrl, Signal, QRegularExpression)
+from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QIcon,
+                           QKeySequence, QPainter, QPainterPath, QPalette,
+                           QPixmap, QRegularExpressionValidator, QShortcut,
+                           QTextCharFormat, QTextCursor, QLinearGradient, QTransform,
+                           QBrush, QRadialGradient, QImage,
+                           QGuiApplication)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QProxyStyle, QStyle,
+                               QStyledItemDelegate, QSlider, QMenu, QColorDialog, QProgressDialog,
+                               QGraphicsPixmapItem, QGraphicsScene, QGraphicsView,
+                               QDialogButtonBox, QDoubleSpinBox, QFileDialog,
+                               QFormLayout, QFrame, QGroupBox, QHBoxLayout,
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
+                               QPushButton, QScrollArea, QSizePolicy, QSpinBox,
+                               QSplitter, QTabWidget, QTextBrowser, QToolButton,
+                               QVBoxLayout, QWidget)
+
+APP_NAME = "Gerät"
+APP_ID = "geraet"            # ASCII id: folders, launcher, icon
+BIN_NAME = "Geraet"          # the app file
+# The app used to be called NovelAI Desktop; these keep old installs, settings and
+# older built-in updaters (v1.6.x) working across the rename.
+LEGACY_NAME = "NovelAI Desktop"
+LEGACY_ID = "novelai-desktop"
+LEGACY_BIN = "NovelAI-Desktop"
+VERSION = "1.7.0"
+
+# Shown once after updating ("What's new"). Newest first.
+CHANGELOG = [
+    ("1.7.0", ["NovelAI Desktop is now called Gerät — your settings, prompts and DeviantArt link carry over",
+               "Updates now come from your private GitHub repo"]),
+    ("1.6.1", ["Updates from a private GitHub repo (with a read-only token)"]),
+    ("1.6.0", ["Built-in updater: new versions in your Downloads folder are found automatically — "
+               "one click to install & restart", "Version shown in the title and status bar",
+               "Optional automatic updates from a GitHub Releases page"]),
+    ("1.5.0", ["Stitch tab (F4): join images vertically or side by side, lossless PNG export",
+               "Upload to DeviantArt (Sta.sh or gallery) with AI labelling"]),
+    ("1.4.0", ["Use any image as a base (img2img) with Strength and Noise"]),
+    ("1.3.0", ["Tag suggestions while typing", "Retro terminal themes", "CRT static between batch images"]),
+    ("1.2.0", ["Anlas cost on the Generate button", "Batches grouped in history", "Zoomable viewer"]),
+    ("1.1.0", ["Live step-by-step preview while generating"]),
+]
+
+# Endpoints (overridable for testing)
+IMAGE_BASE = os.environ.get("NAI_IMAGE_BASE", "https://image.novelai.net").rstrip("/")
+TEXT_BASE = os.environ.get("NAI_TEXT_BASE", "https://text.novelai.net").rstrip("/")
+
+USER_AGENT = f"Geraet/{VERSION} (Linux)"
+
+IMAGE_MODELS = [
+    ("NAI Diffusion V5 Curated", "nai-diffusion-5-curated"),
+    ("NAI Diffusion V5 Full", "nai-diffusion-5-full"),
+    ("NAI Diffusion V4.5 Full", "nai-diffusion-4-5-full"),
+    ("NAI Diffusion V4.5 Curated", "nai-diffusion-4-5-curated"),
+    ("NAI Diffusion V4 Full", "nai-diffusion-4-full"),
+    ("NAI Diffusion V4 Curated", "nai-diffusion-4-curated-preview"),
+    ("NAI Diffusion Anime V3", "nai-diffusion-3"),
+    ("NAI Diffusion Furry V3", "nai-diffusion-furry-3"),
+]
+
+SAMPLERS = [
+    ("Euler Ancestral", "k_euler_ancestral"),
+    ("Euler", "k_euler"),
+    ("DPM++ 2S Ancestral", "k_dpmpp_2s_ancestral"),
+    ("DPM++ 2M", "k_dpmpp_2m"),
+    ("DPM++ 2M SDE", "k_dpmpp_2m_sde"),
+    ("DPM++ SDE", "k_dpmpp_sde"),
+    ("DDIM (V3 only)", "ddim_v3"),
+]
+SCHEDULES = ["karras", "native", "exponential", "polyexponential"]
+
+SIZE_PRESETS = [
+    ("Portrait (832×1216)", 832, 1216),
+    ("Landscape (1216×832)", 1216, 832),
+    ("Square (1024×1024)", 1024, 1024),
+    ("Small portrait (512×768)", 512, 768),
+    ("Small landscape (768×512)", 768, 512),
+    ("Large portrait (1024×1536)", 1024, 1536),
+    ("Large landscape (1536×1024)", 1536, 1024),
+    ("Custom", 0, 0),
+]
+
+QUALITY_V4 = "very aesthetic, masterpiece, no text"
+QUALITY_V3 = "best quality, amazing quality, very aesthetic, absurdres"
+UC_V4 = ("lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, "
+         "jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, "
+         "screentone, multiple views, logo, too many watermarks, negative space, blank page")
+UC_V3 = ("lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, "
+         "fewer digits, cropped, worst quality, low quality, normal quality, jpeg artifacts, "
+         "signature, watermark, username, blurry")
+
+TIERS = {0: "Paper (free)", 1: "Tablet", 2: "Scroll", 3: "Opus"}
+FALLBACK_TEXT_MODELS = ["glm-4-6", "glm-4-5"]
+
+
+def is_v4_plus(model: str) -> bool:
+    return model.startswith(("nai-diffusion-4", "nai-diffusion-5"))
+
+
+# ----------------------------------------------------------------------------
+# Config
+# ----------------------------------------------------------------------------
+
+def config_dir() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / APP_ID
+
+
+class Config:
+    def __init__(self):
+        self.path = config_dir() / "config.json"
+        legacy = config_dir().parent / LEGACY_ID / "config.json"
+        if not self.path.exists() and legacy.exists():
+            # carry settings over from the NovelAI Desktop days (token, prompts, themes…)
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(legacy, self.path)
+                os.chmod(self.path, stat.S_IRUSR | stat.S_IWUSR)
+            except OSError:
+                pass
+        self.data: dict = {}
+        try:
+            self.data = json.loads(self.path.read_text("utf-8"))
+        except (OSError, ValueError):
+            self.data = {}
+
+    def get(self, key, default=None):
+        return self.data.get(key, default)
+
+    def set(self, key, value):
+        self.data[key] = value
+
+    def save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        # Create with owner-only permissions: the file holds the API token.
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(self.data, fh, indent=2)
+        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+        os.replace(tmp, self.path)
+
+
+# ----------------------------------------------------------------------------
+# HTTP
+# ----------------------------------------------------------------------------
+
+class ApiError(Exception):
+    pass
+
+
+_SSL_CTX = None
+
+
+def ssl_context() -> ssl.SSLContext:
+    """System CAs plus fallbacks, so a bundled build finds certs on Fedora/Bazzite."""
+    global _SSL_CTX
+    if _SSL_CTX is None:
+        ctx = ssl.create_default_context()
+        extra = ["/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt",
+                 "/etc/ssl/cert.pem"]
+        try:
+            import certifi  # bundled in the binary build
+            extra.append(certifi.where())
+        except ImportError:
+            pass
+        for path in extra:
+            if os.path.isfile(path):
+                try:
+                    ctx.load_verify_locations(cafile=path)
+                except (ssl.SSLError, OSError):
+                    pass
+        _SSL_CTX = ctx
+    return _SSL_CTX
+
+
+def _friendly_error(status: int, body: bytes) -> str:
+    msg = ""
+    try:
+        obj = json.loads(body.decode("utf-8", "replace"))
+        if isinstance(obj, dict):
+            msg = str(obj.get("message") or obj.get("error") or obj.get("detail") or "")
+            if isinstance(obj.get("error"), dict):
+                msg = str(obj["error"].get("message", msg))
+    except ValueError:
+        msg = body.decode("utf-8", "replace")[:300].strip()
+    hints = {
+        401: "Your API token was rejected. Open Settings and paste a fresh persistent API token.",
+        402: "NovelAI says this needs an active subscription or more Anlas.",
+        403: "Access denied for this request (subscription tier or Anlas).",
+        429: "NovelAI is rate-limiting you (only one generation at a time). Wait a moment and try again.",
+    }
+    hint = hints.get(status, "")
+    parts = [f"HTTP {status}"]
+    if msg:
+        parts.append(msg)
+    if hint:
+        parts.append(hint)
+    return " — ".join(parts)
+
+
+# How base images are uploaded. NovelAI accepts them base64-encoded inside the JSON
+# (what the ComfyUI plugin does); newer clients send them as multipart attachments.
+# We start with JSON and switch for the session if NovelAI refuses it.
+UPLOAD = {"multipart": False}
+
+
+def multipart_body(body: dict) -> tuple[bytes, str]:
+    """Encode like NovelAI's web client: a 'request' JSON part plus one part per image,
+    with the image fields in the JSON replaced by their part names."""
+    sent = json.loads(json.dumps(body))
+    params = sent.get("parameters", {})
+    parts: list[tuple[str, bytes, str]] = []
+    for field in ("image", "mask"):
+        if params.get(field):
+            parts.append((field, base64.b64decode(params[field]), "image/png"))
+            params[field] = field
+    parts.append(("request", json.dumps(sent, separators=(",", ":")).encode("utf-8"), "application/json"))
+    boundary = f"----NovelAIDesktop{random.getrandbits(64):016x}"
+    out = io.BytesIO()
+    for name, data, ctype in parts:
+        out.write(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"blob\"\r\n"
+                  f"Content-Type: {ctype}\r\n\r\n".encode())
+        out.write(data)
+        out.write(b"\r\n")
+    out.write(f"--{boundary}--\r\n".encode())
+    return out.getvalue(), f"multipart/form-data; boundary={boundary}"
+
+
+def open_request(method: str, url: str, token: str, body=None, accept="application/json",
+                 timeout=300, multipart=False):
+    data = None
+    headers = {"User-Agent": USER_AGENT, "Accept": accept}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if body is not None and multipart:
+        data, headers["Content-Type"] = multipart_body(body)
+    elif body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        ctx = ssl_context() if url.startswith("https") else None
+        return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+    except urllib.error.HTTPError as e:
+        raise ApiError(_friendly_error(e.code, e.read() or b"")) from None
+    except urllib.error.URLError as e:
+        raise ApiError(f"Could not reach NovelAI: {e.reason}") from None
+    except (TimeoutError, OSError) as e:
+        raise ApiError(f"Network error: {e}") from None
+
+
+def request_bytes(method, url, token, body=None, accept="application/json", timeout=300) -> bytes:
+    with open_request(method, url, token, body, accept, timeout) as resp:
+        return resp.read()
+
+
+def request_json(method, url, token, body=None, timeout=60):
+    raw = request_bytes(method, url, token, body, timeout=timeout)
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except ValueError:
+        raise ApiError("NovelAI returned an unexpected (non-JSON) response.") from None
+
+
+def extract_images(raw: bytes) -> list[bytes]:
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return [raw]
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            names = sorted(n for n in zf.namelist() if n.lower().endswith((".png", ".webp", ".jpg")))
+            return [zf.read(n) for n in names]
+    except zipfile.BadZipFile:
+        snippet = raw[:200].decode("utf-8", "replace")
+        raise ApiError(f"NovelAI returned something that isn't an image: {snippet}") from None
+
+
+def image_ext(data: bytes) -> str:
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    return "png"
+
+
+OPUS_FREE_PIXELS = 1024 * 1024
+OPUS_FREE_STEPS = 28
+
+
+def anlas_per_image(model: str, w: int, h: int, steps: int, strength: float = 1.0) -> int:
+    """NovelAI's web-UI pricing (as reverse-engineered by the open-source novelai-sdk).
+    For img2img the cost scales with strength."""
+    area = w * h
+    step_factor = 1 / 1.06521739 if model.endswith("-medium") else 1.0
+    base = math.ceil(2.951823174884865e-6 * area + 5.753298233447344e-7 * area * steps * step_factor)
+    return max(math.ceil(base * strength), 2)
+
+
+def estimate_anlas(model, w, h, steps, count, account, img2img_strength=None) -> dict:
+    """Cost of `count` sequential single-image requests (how this app sends batches)."""
+    i2i = img2img_strength is not None
+    per = anlas_per_image(model, w, h, steps, img2img_strength if i2i else 1.0)
+    acct = account or {}
+    opus = acct.get("tier") == 3 and acct.get("active", True)
+    within = w * h <= OPUS_FREE_PIXELS and steps <= OPUS_FREE_STEPS
+    v5 = model.startswith("nai-diffusion-5")
+    usage = acct.get("usage") if isinstance(acct.get("usage"), dict) else None
+    v5_out = bool(v5 and usage and (usage.get("isNegative") or (isinstance(usage.get("percent"), (int, float))
+                                                                  and usage["percent"] <= 0)))
+    # NovelAI: Opus free generation doesn't apply when another image is used as a base.
+    free = bool(opus and within and not v5_out and not i2i)
+    total = 0 if free else per * count
+    if free:
+        label = "Free"
+        detail = (f"Free with Opus: {w}×{h}, {steps} steps, one image per request.\n"
+                  f"(Without Opus this would be {per} Anlas per image.)")
+        if count > 1:
+            detail += ("\n\nThis app sends a batch as separate one-image requests, "
+                       "so each one still qualifies as free.")
+        if v5 and usage and isinstance(usage.get("percent"), (int, float)):
+            label = f"Free ({usage['percent']}% of V5 allowance left)"
+            detail += f"\n\nV5 uses your Opus weekly allowance: {usage['percent']}% left."
+    else:
+        label = f"{per} Anlas" if count == 1 else f"{count} × {per} = {total} Anlas"
+        reasons = []
+        if i2i:
+            reasons.append("using a base image (img2img) always costs Anlas; cost scales with strength")
+        if not acct:
+            reasons.append("account info not loaded yet")
+        elif not opus:
+            reasons.append("Opus free generation needs an active Opus subscription")
+        if opus and not within and not i2i:
+            reasons.append("over Opus free limits (max 1024×1024 pixels' worth and 28 steps)")
+        if opus and v5_out:
+            reasons.append("V5 Opus allowance used up for now")
+        detail = f"About {per} Anlas per image at {w}×{h}, {steps} steps" + (
+            f", strength {img2img_strength:.2f}." if i2i else ".")
+        if reasons:
+            detail += "\nNot free: " + "; ".join(reasons) + "."
+    detail += "\n\nEstimate using NovelAI's website formula; the actual amount is shown after generating."
+    return {"per": per, "total": total, "free": free, "label": label, "detail": detail}
+
+
+def suggest_tags(token: str, model: str, prompt: str) -> list[dict]:
+    """NovelAI's tag autocomplete (free — no Anlas)."""
+    q = urllib.parse.urlencode({"model": model, "prompt": prompt})
+    obj = request_json("GET", f"{IMAGE_BASE}/ai/generate-image/suggest-tags?{q}", token, timeout=15)
+    tags = obj.get("tags", []) if isinstance(obj, dict) else []
+    return [t for t in tags if isinstance(t, dict) and t.get("tag")]
+
+
+# ----------------------------------------------------------------------------
+# DeviantArt (official OAuth 2.1 API with PKCE — the user registers their own free app)
+# ----------------------------------------------------------------------------
+
+DA_BASE = os.environ.get("DA_BASE", "https://www.deviantart.com").rstrip("/")
+DA_SCOPES = "basic user stash publish"
+DA_DEFAULT_PORT = 8457
+
+
+def da_redirect_uri(port: int) -> str:
+    return f"http://localhost:{port}/callback"
+
+
+def b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def pkce_pair() -> tuple[str, str]:
+    verifier = b64url(os.urandom(48))
+    challenge = b64url(hashlib.sha256(verifier.encode("ascii")).digest())
+    return verifier, challenge
+
+
+def da_authorize_url(client_id: str, port: int, challenge: str, state: str) -> str:
+    q = urllib.parse.urlencode({"response_type": "code", "client_id": client_id,
+                                "redirect_uri": da_redirect_uri(port), "scope": DA_SCOPES,
+                                "state": state, "code_challenge": challenge,
+                                "code_challenge_method": "S256"})
+    return f"{DA_BASE}/oauth2/authorize?{q}"
+
+
+def _da_check(obj) -> dict:
+    # DeviantArt sometimes returns an error body with HTTP 200 — always inspect it.
+    if not isinstance(obj, dict):
+        raise ApiError("DeviantArt returned an unexpected response.")
+    if obj.get("status") == "error" or obj.get("error"):
+        desc = obj.get("error_description") or obj.get("error") or "unknown error"
+        details = obj.get("error_details")
+        if isinstance(details, dict) and details:
+            desc += " (" + "; ".join(f"{k}: {v}" for k, v in details.items()) + ")"
+        raise ApiError(f"DeviantArt: {desc}")
+    return obj
+
+
+def da_post_form(url: str, fields: list[tuple[str, str]], token: str | None = None) -> dict:
+    data = urllib.parse.urlencode(fields).encode("ascii")
+    headers = {"User-Agent": USER_AGENT, "Content-Type": "application/x-www-form-urlencoded",
+               "Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return _da_send(urllib.request.Request(url, data=data, headers=headers, method="POST"))
+
+
+def _da_send(req) -> dict:
+    try:
+        ctx = ssl_context() if req.full_url.startswith("https") else None
+        with urllib.request.urlopen(req, timeout=300, context=ctx) as resp:
+            return _da_check(json.loads(resp.read().decode("utf-8")))
+    except urllib.error.HTTPError as e:
+        body = e.read() or b""
+        try:
+            _da_check(json.loads(body.decode("utf-8")))
+        except ValueError:
+            pass
+        except ApiError as inner:
+            raise ApiError(f"{inner} (HTTP {e.code})") from None
+        raise ApiError(f"DeviantArt: HTTP {e.code}") from None
+    except urllib.error.URLError as e:
+        raise ApiError(f"Could not reach DeviantArt: {e.reason}") from None
+    except ValueError:
+        raise ApiError("DeviantArt returned something that isn't JSON.") from None
+
+
+def da_exchange_code(client_id, secret, code, verifier, port) -> dict:
+    fields = [("grant_type", "authorization_code"), ("code", code), ("client_id", client_id),
+              ("redirect_uri", da_redirect_uri(port)), ("code_verifier", verifier)]
+    if secret:
+        fields.append(("client_secret", secret))
+    return da_post_form(f"{DA_BASE}/oauth2/token", fields)
+
+
+def da_refresh(client_id, secret, refresh_token) -> dict:
+    fields = [("grant_type", "refresh_token"), ("refresh_token", refresh_token), ("client_id", client_id)]
+    if secret:
+        fields.append(("client_secret", secret))
+    return da_post_form(f"{DA_BASE}/oauth2/token", fields)
+
+
+class DeviantArtAccount:
+    """Keeps the linked account's tokens in the config and refreshes them as needed.
+    (Access tokens last an hour; refresh tokens three months.)"""
+
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+
+    @property
+    def data(self) -> dict:
+        return self.cfg.get("deviantart", {}) or {}
+
+    def update(self, **kw):
+        d = dict(self.data)
+        d.update(kw)
+        self.cfg.set("deviantart", d)
+        self.cfg.save()
+
+    @property
+    def linked(self) -> bool:
+        return bool(self.data.get("refresh_token") or self.data.get("access_token"))
+
+    def store_tokens(self, tok: dict):
+        self.update(access_token=tok.get("access_token"),
+                    refresh_token=tok.get("refresh_token") or self.data.get("refresh_token"),
+                    expires_at=time.time() + int(tok.get("expires_in", 3600)))
+
+    def token(self) -> str:
+        d = self.data
+        if d.get("access_token") and d.get("expires_at", 0) > time.time() + 60:
+            return d["access_token"]
+        if not d.get("refresh_token"):
+            raise ApiError("DeviantArt isn't linked yet — open Settings → DeviantArt → Link account.")
+        try:
+            tok = da_refresh(d.get("client_id", ""), d.get("client_secret", ""), d["refresh_token"])
+        except ApiError as e:
+            raise ApiError(f"{e}\n\nYour DeviantArt link may have expired (they last three months). "
+                           "Open Settings → DeviantArt and link the account again.") from None
+        self.store_tokens(tok)
+        return tok["access_token"]
+
+    def unlink(self):
+        d = dict(self.data)
+        for k in ("access_token", "refresh_token", "expires_at", "username"):
+            d.pop(k, None)
+        self.cfg.set("deviantart", d)
+        self.cfg.save()
+
+
+def da_whoami(token: str) -> str:
+    req = urllib.request.Request(f"{DA_BASE}/api/v1/oauth2/user/whoami",
+                                 headers={"User-Agent": USER_AGENT, "Authorization": f"Bearer {token}",
+                                          "Accept": "application/json"})
+    return _da_send(req).get("username", "")
+
+
+def clean_da_tags(raw: str) -> list[str]:
+    """DeviantArt tags: letters, numbers and underscores only. Comma-separated phrases
+    become one tag each ("silver hair" → silver_hair)."""
+    import re
+    tags = []
+    for piece in re.split(r"[,\n#]+", raw):
+        t = re.sub(r"[^0-9A-Za-z_]+", "_", piece.strip())
+        t = re.sub(r"_+", "_", t).strip("_")[:50]
+        if t and t.lower() not in (x.lower() for x in tags):
+            tags.append(t)
+    return tags[:30]
+
+
+def da_upload(account: DeviantArtAccount, png: bytes, filename: str, meta: dict, progress=None) -> dict:
+    """Uploads to Sta.sh, then (optionally) publishes to the gallery.
+    meta: title, description, tags[list], publish, mature(None|'moderate'|'strict'),
+          mature_classes[list], noai, allow_comments, agree."""
+    token = account.token()
+    if progress:
+        progress("Uploading to Sta.sh…")
+    fields = [("title", meta["title"][:50]), ("artist_comments", meta.get("description", "")),
+              ("is_ai_generated", "true"), ("noai", "true" if meta.get("noai", True) else "false")]
+    fields += [("tags[]", t) for t in meta.get("tags", [])]
+    boundary = f"----NovelAIDesktopDA{random.getrandbits(64):016x}"
+    out = io.BytesIO()
+    for k, v in fields:
+        out.write(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n".encode())
+        out.write(str(v).encode("utf-8"))
+        out.write(b"\r\n")
+    safe_name = "".join(ch for ch in filename if ch.isalnum() or ch in "._-") or "image.png"
+    out.write(f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{safe_name}\"\r\n"
+              "Content-Type: image/png\r\n\r\n".encode())
+    out.write(png)
+    out.write(f"\r\n--{boundary}--\r\n".encode())
+    req = urllib.request.Request(f"{DA_BASE}/api/v1/oauth2/stash/submit", data=out.getvalue(), method="POST",
+                                 headers={"User-Agent": USER_AGENT, "Authorization": f"Bearer {token}",
+                                          "Accept": "application/json",
+                                          "Content-Type": f"multipart/form-data; boundary={boundary}"})
+    sub = _da_send(req)
+    itemid = sub.get("itemid")
+    if not itemid:
+        raise ApiError("DeviantArt accepted the upload but didn't return a Sta.sh item id.")
+    stash_url = f"https://sta.sh/0{int(itemid):x}"
+    if not meta.get("publish"):
+        return {"url": stash_url, "published": False, "itemid": itemid}
+    if progress:
+        progress("Publishing to your gallery…")
+    pf = [("itemid", str(itemid)), ("is_ai_generated", "true"),
+          ("noai", "true" if meta.get("noai", True) else "false"),
+          ("is_mature", "true" if meta.get("mature") else "false"),
+          ("allow_comments", "true" if meta.get("allow_comments", True) else "false"),
+          ("agree_submission", "true" if meta.get("agree") else "false"),
+          ("agree_tos", "true" if meta.get("agree") else "false")]
+    if meta.get("mature"):
+        pf.append(("mature_level", meta["mature"]))
+        pf += [("mature_classification[]", c) for c in meta.get("mature_classes", [])]
+    pf += [("tags[]", t) for t in meta.get("tags", [])]
+    pub = da_post_form(f"{DA_BASE}/api/v1/oauth2/stash/publish", pf, token)
+    return {"url": pub.get("url") or stash_url, "published": True, "itemid": itemid,
+            "deviationid": pub.get("deviationid")}
+
+
+def account_info(token: str) -> dict:
+    sub = request_json("GET", f"{IMAGE_BASE}/user/subscription", token)
+    steps = sub.get("trainingStepsLeft") or {}
+    anlas = int(steps.get("fixedTrainingStepsLeft", 0) or 0) + int(steps.get("purchasedTrainingSteps", 0) or 0)
+    return {"tier": sub.get("tier", 0), "active": sub.get("active", False), "anlas": anlas,
+            "usage": sub.get("usage")}
+
+
+def list_text_models(token: str) -> list[str]:
+    obj = request_json("GET", f"{TEXT_BASE}/oa/v1/models", token)
+    items = obj.get("data", obj if isinstance(obj, list) else [])
+    ids = [m.get("id") for m in items if isinstance(m, dict) and m.get("id")]
+    return ids or list(FALLBACK_TEXT_MODELS)
+
+
+# ----------------------------------------------------------------------------
+# Image payload
+# ----------------------------------------------------------------------------
+
+def build_image_payload(model, prompt, negative, width, height, steps, scale, cfg_rescale,
+                        sampler, schedule, seed, variety_boost, characters, base=None):
+    """base: optional {"image": base64 PNG at width×height, "strength": 0-1, "noise": 0-1}."""
+    params = {
+        "params_version": 4 if model.startswith("nai-diffusion-5") else 3,
+        "width": width,
+        "height": height,
+        "scale": scale,
+        "sampler": sampler,
+        "steps": steps,
+        "n_samples": 1,
+        "seed": seed,
+        "extra_noise_seed": seed,
+        "negative_prompt": negative,
+        "cfg_rescale": cfg_rescale,
+        "noise_schedule": schedule,
+        "prefer_brownian": True,
+        "legacy": False,
+        "legacy_v3_extend": False,
+        "add_original_image": True,
+        "dynamic_thresholding": False,
+        "controlnet_strength": 1,
+    }
+    if variety_boost:
+        if "4-5" in model:
+            params["skip_cfg_above_sigma"] = 58
+        elif model.startswith("nai-diffusion-4"):
+            params["skip_cfg_above_sigma"] = 19
+    if is_v4_plus(model):
+        chars = [c for c in characters if c.get("prompt", "").strip()]
+        centre = {"x": 0.5, "y": 0.5}
+        params.update({
+            "legacy_uc": False,
+            "use_coords": False,
+            "characterPrompts": [{"prompt": c["prompt"], "uc": c.get("uc", ""),
+                                  "center": centre, "enabled": True} for c in chars],
+            "v4_prompt": {
+                "caption": {"base_caption": prompt,
+                            "char_captions": [{"char_caption": c["prompt"], "centers": [centre]}
+                                              for c in chars]},
+                "use_coords": False,
+                "use_order": True,
+            },
+            "v4_negative_prompt": {
+                "caption": {"base_caption": negative,
+                            "char_captions": [{"char_caption": c.get("uc", ""), "centers": [centre]}
+                                              for c in chars]},
+                "legacy_uc": False,
+            },
+        })
+    else:
+        params.update({"sm": False, "sm_dyn": False})
+    action = "generate"
+    if base and base.get("image"):
+        action = "img2img"
+        params.update({"image": base["image"], "strength": round(float(base["strength"]), 2),
+                       "noise": round(float(base["noise"]), 2)})
+    return {"input": prompt, "model": model, "action": action, "parameters": params}
+
+
+# ----------------------------------------------------------------------------
+# Workers
+# ----------------------------------------------------------------------------
+
+class CallWorker(QThread):
+    """Runs a blocking function off the UI thread."""
+    result = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, fn, *args):
+        super().__init__()
+        self.fn, self.args = fn, args
+
+    def run(self):
+        try:
+            self.result.emit(self.fn(*self.args))
+        except ApiError as e:
+            self.failed.emit(str(e))
+        except Exception as e:  # noqa: BLE001 — surface anything to the user
+            self.failed.emit(f"{type(e).__name__}: {e}")
+
+
+class ImageWorker(QThread):
+    image = Signal(bytes, object, int)       # final image bytes, seed (can exceed 2^31), index
+    preview = Signal(bytes, int, int, int)   # preview bytes, step, total steps, index
+    progress = Signal(str)
+    failed = Signal(str)
+
+    # Errors that mean "streaming isn't available here", not "your request is bad".
+    _NO_STREAM = ("HTTP 400", "HTTP 404", "HTTP 405", "HTTP 415", "HTTP 501")
+
+    def __init__(self, token, payloads, live=True):
+        super().__init__()
+        self.token, self.payloads, self.live = token, payloads, live
+        self.cancelled = False
+
+    def run(self):
+        total = len(self.payloads)
+        for i, payload in enumerate(self.payloads):
+            if self.cancelled:
+                return
+            self.progress.emit(f"Generating image {i + 1} of {total}…")
+            attempts = 0
+            while True:
+                try:
+                    imgs = self._generate(payload, i)
+                    break
+                except ApiError as e:
+                    msg = str(e)
+                    if self.live and any(msg.startswith(c) for c in self._NO_STREAM):
+                        # Fall back to the normal endpoint for the rest of this batch.
+                        self.live = False
+                        self.progress.emit("Live preview isn't available for this request — "
+                                           "generating without it…")
+                        continue
+                    # NovelAI only allows one concurrent generation; retry 429 a couple of times.
+                    if "HTTP 429" in msg and attempts < 2 and not self.cancelled:
+                        attempts += 1
+                        self.progress.emit("Rate limited — retrying in a few seconds…")
+                        time.sleep(4 * attempts)
+                        continue
+                    self.failed.emit(msg)
+                    return
+                except Exception as e:  # noqa: BLE001
+                    if self.cancelled:
+                        return
+                    self.failed.emit(f"{type(e).__name__}: {e}")
+                    return
+            if imgs is None:   # cancelled mid-stream
+                return
+            for img in imgs:
+                self.image.emit(img, payload["parameters"]["seed"], i)
+            if i + 1 < total and not self.cancelled:
+                time.sleep(1.0)  # be polite between sequential requests
+
+    def _open(self, url, body, accept):
+        """POST, switching base-image uploads to multipart if NovelAI rejects JSON."""
+        has_image = bool(body.get("parameters", {}).get("image"))
+        try:
+            return open_request("POST", url, self.token, body, accept=accept, timeout=300,
+                                multipart=has_image and UPLOAD["multipart"])
+        except ApiError as e:
+            if has_image and not UPLOAD["multipart"] and str(e).startswith(("HTTP 400", "HTTP 413", "HTTP 415")):
+                resp = open_request("POST", url, self.token, body, accept=accept, timeout=300, multipart=True)
+                UPLOAD["multipart"] = True
+                return resp
+            raise
+
+    def _generate(self, payload, index):
+        if not self.live:
+            with self._open(f"{IMAGE_BASE}/ai/generate-image", payload,
+                            "application/x-zip-compressed, image/png, */*") as resp:
+                return extract_images(resp.read())
+        body = json.loads(json.dumps(payload))
+        body["parameters"]["stream"] = "sse"
+        steps = int(payload["parameters"].get("steps", 0)) or 1
+        finals: list[bytes] = []
+        with self._open(f"{IMAGE_BASE}/ai/generate-image-stream", body, "text/event-stream") as resp:
+            ctype = resp.headers.get("Content-Type", "")
+            if "event-stream" not in ctype:
+                return extract_images(resp.read())   # server answered without streaming
+            for raw_line in resp:
+                if self.cancelled:
+                    return None
+                line = raw_line.strip()
+                if not line.startswith(b"data:"):
+                    continue
+                try:
+                    ev = json.loads(line[5:].strip())
+                except ValueError:
+                    continue
+                if not isinstance(ev, dict):
+                    continue
+                if ev.get("error") or ev.get("event_type") == "error":
+                    err = ev.get("error") or ev.get("message") or "unknown error"
+                    raise ApiError(f"NovelAI stopped the generation: {err}")
+                kind = ev.get("event_type")
+                data = ev.get("image")
+                if not data:
+                    continue
+                try:
+                    img = base64.b64decode(data)
+                except ValueError:
+                    continue
+                if kind == "intermediate":
+                    step = int(ev.get("step_ix", -1)) + 1
+                    self.preview.emit(img, step, int(ev.get("steps") or steps), index)
+                elif kind == "final":
+                    finals.append(img)
+        if not finals:
+            raise ApiError("The stream ended before the finished image arrived. Try again, or turn "
+                           "off Live preview.")
+        return finals
+
+
+class StreamWorker(QThread):
+    """Streams an OpenAI-style SSE completion from NovelAI's text endpoint."""
+    chunk = Signal(str)
+    status = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, token, url, body, chat=False):
+        super().__init__()
+        self.token, self.url, self.body, self.chat = token, url, body, chat
+        self.cancelled = False
+
+    def run(self):
+        got_any = False
+        try:
+            with open_request("POST", self.url, self.token, self.body,
+                              accept="text/event-stream", timeout=300) as resp:
+                ctype = resp.headers.get("Content-Type", "")
+                if "event-stream" not in ctype:
+                    # Server ignored stream=true: parse a normal response.
+                    obj = json.loads(resp.read().decode("utf-8"))
+                    text = self._extract(obj)
+                    if text:
+                        self.chunk.emit(text)
+                    return
+                thinking_shown = False
+                for raw_line in resp:
+                    if self.cancelled:
+                        return
+                    line = raw_line.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        obj = json.loads(data)
+                    except ValueError:
+                        continue
+                    if isinstance(obj, dict) and obj.get("error"):
+                        err = obj["error"]
+                        self.failed.emit(str(err.get("message", err) if isinstance(err, dict) else err))
+                        return
+                    if self.chat and not thinking_shown:
+                        delta = (obj.get("choices") or [{}])[0].get("delta") or {}
+                        if delta.get("reasoning_content") and not delta.get("content"):
+                            self.status.emit("Model is thinking…")
+                            thinking_shown = True
+                    text = self._extract(obj)
+                    if text:
+                        got_any = True
+                        self.chunk.emit(text)
+        except ApiError as e:
+            self.failed.emit(str(e))
+        except Exception as e:  # noqa: BLE001
+            if not self.cancelled:
+                self.failed.emit(f"{type(e).__name__}: {e}")
+        finally:
+            if not got_any and not self.cancelled:
+                self.status.emit("Finished (no text returned).")
+
+    def _extract(self, obj) -> str:
+        try:
+            choice = (obj.get("choices") or [{}])[0]
+        except AttributeError:
+            return ""
+        if self.chat:
+            delta = choice.get("delta") or choice.get("message") or {}
+            return delta.get("content") or ""
+        return choice.get("text") or ""
+
+
+# ----------------------------------------------------------------------------
+# Small widgets
+# ----------------------------------------------------------------------------
+
+# ----------------------------------------------------------------------------
+# Themes
+# ----------------------------------------------------------------------------
+
+THEMES = {
+    "green": {"name": "Phosphor green (retro)", "retro": True,
+              "bg": "#020904", "panel": "#06120a", "field": "#010603", "text": "#5dff8f",
+              "bright": "#c8ffd9", "dim": "#2d8f52", "faint": "#12402a", "accent": "#5dff8f",
+              "ai": "#c8ffd9", "bad": "#ff6f6f"},
+    "amber": {"name": "Amber (retro)", "retro": True,
+              "bg": "#0a0500", "panel": "#140b02", "field": "#060300", "text": "#ffb33d",
+              "bright": "#ffe2ad", "dim": "#a1661a", "faint": "#432a08", "accent": "#ffb33d",
+              "ai": "#ffe2ad", "bad": "#ff6f6f"},
+    "modern": {"name": "Modern dark", "retro": False,
+               "bg": "#191a20", "panel": "#262833", "field": "#1e1f26", "text": "#e6e6ef",
+               "bright": "#ffffff", "dim": "#8a8ca0", "faint": "#3a3c4a", "accent": "#7a5cff",
+               "ai": "#c9a7ff", "bad": "#ff8a8a"},
+    "light": {"name": "Light", "retro": False,
+              "bg": "#efeff3", "panel": "#ffffff", "field": "#ffffff", "text": "#1d1d24",
+              "bright": "#000000", "dim": "#6b6d7d", "faint": "#d0d0da", "accent": "#5b3fd6",
+              "ai": "#5b2a9a", "bad": "#c62828"},
+}
+T = dict(THEMES["green"], key="green")      # the active theme
+RETRO_BODY = "IBM Plex Mono"
+RETRO_DISPLAY = "VT323"
+_fonts_loaded = False
+
+
+def resource_dir() -> Path:
+    return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+
+
+def load_fonts():
+    """Registers the bundled retro fonts (OFL-licensed). Falls back to system monospace."""
+    global _fonts_loaded, RETRO_BODY, RETRO_DISPLAY
+    if _fonts_loaded:
+        return
+    _fonts_loaded = True
+    from PySide6.QtGui import QFontDatabase
+    found = set()
+    for f in (resource_dir() / "fonts").glob("*.ttf"):
+        fid = QFontDatabase.addApplicationFont(str(f))
+        if fid >= 0:
+            found.update(QFontDatabase.applicationFontFamilies(fid))
+    mono = QFontDatabase.systemFont(QFontDatabase.FixedFont).family()
+    if "IBM Plex Mono" not in found:
+        RETRO_BODY = mono
+    if "VT323" not in found:
+        RETRO_DISPLAY = mono
+
+
+def qc(key) -> QColor:
+    return QColor(T[key])
+
+
+def strip_style() -> str:
+    a = T["accent"]
+    radius = "0px" if T["retro"] else "6px"
+    return (f"QListWidget::item {{ border: 2px solid transparent; border-radius: {radius}; padding: 2px; }}"
+            f"QListWidget::item:selected {{ background: transparent; border: 2px solid {a}; }}"
+            f"QListWidget::item:hover:!selected {{ border: 2px solid {T['faint']}; }}")
+
+
+def arrow_images() -> dict:
+    """Small triangle PNGs in the theme colour (QSS can't draw arrows itself)."""
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    d = Path(base) / APP_ID
+    d.mkdir(parents=True, exist_ok=True)
+    out = {}
+    for name, pts in (("down", [(1, 3), (11, 3), (6, 9)]), ("up", [(1, 9), (11, 9), (6, 3)])):
+        path = d / f"arrow-{T['key']}-{name}.png"
+        if not path.exists():
+            pix = QPixmap(12, 12)
+            pix.fill(Qt.transparent)
+            p = QPainter(pix)
+            p.setRenderHint(QPainter.Antialiasing, not T["retro"])
+            p.setPen(Qt.NoPen)
+            p.setBrush(qc("text"))
+            from PySide6.QtGui import QPolygon
+            from PySide6.QtCore import QPoint
+            p.drawPolygon(QPolygon([QPoint(x, y) for x, y in pts]))
+            p.end()
+            pix.save(str(path), "PNG")
+        out[name] = path.as_posix()
+    return out
+
+
+def retro_qss() -> str:
+    c = T
+    arrows = arrow_images()
+    disp, body = RETRO_DISPLAY, RETRO_BODY
+    return f"""
+* {{ font-family: "{body}"; font-size: 13px; }}
+QMainWindow, QDialog {{ background: {c['bg']}; }}
+QWidget {{ color: {c['text']}; }}
+QToolTip {{ background: {c['panel']}; color: {c['text']}; border: 1px solid {c['text']}; padding: 4px; }}
+QTabWidget::pane {{ border: 1px solid {c['dim']}; top: -1px; background: {c['bg']}; }}
+QTabBar::tab {{ font-family: "{disp}"; font-size: 22px; background: {c['bg']}; color: {c['dim']};
+    border: 1px solid {c['faint']}; border-bottom: none; padding: 1px 16px; margin-right: 3px; }}
+QTabBar::tab:selected {{ background: {c['text']}; color: {c['bg']}; border-color: {c['text']}; }}
+QTabBar::tab:hover:!selected {{ color: {c['text']}; border-color: {c['dim']}; }}
+QPlainTextEdit, QLineEdit, QTextBrowser, QSpinBox, QDoubleSpinBox, QComboBox, QListWidget, QScrollArea {{
+    background: {c['field']}; border: 1px solid {c['faint']}; border-radius: 0px;
+    selection-background-color: {c['text']}; selection-color: {c['bg']}; }}
+QScrollArea {{ border: none; background: {c['bg']}; }}
+QScrollArea > QWidget > QWidget {{ background: {c['bg']}; }}
+QPlainTextEdit:focus, QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
+    border: 1px solid {c['text']}; }}
+QPlainTextEdit#storyEditor {{ font-size: 15px; padding: 6px; }}
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{ padding: 2px 4px; min-height: 20px; }}
+QComboBox::drop-down {{ border-left: 1px solid {c['faint']}; width: 18px; }}
+QComboBox::down-arrow {{ image: url("{arrows['down']}"); width: 12px; height: 12px; }}
+QComboBox QAbstractItemView {{ background: {c['panel']}; border: 1px solid {c['text']};
+    selection-background-color: {c['text']}; selection-color: {c['bg']}; outline: none; }}
+QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    background: {c['panel']}; border-left: 1px solid {c['faint']}; width: 16px; }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url("{arrows['up']}"); width: 10px; height: 10px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{arrows['down']}"); width: 10px; height: 10px; }}
+QPushButton, QToolButton {{ font-family: "{disp}"; font-size: 21px; background: {c['panel']}; color: {c['text']};
+    border: 1px solid {c['dim']}; border-radius: 0px; padding: 1px 12px; }}
+QToolButton {{ padding: 1px 6px; }}
+QPushButton:hover, QToolButton:hover {{ background: {c['faint']}; border-color: {c['text']}; }}
+QPushButton:pressed, QToolButton:pressed, QToolButton:checked {{ background: {c['text']}; color: {c['bg']}; }}
+QPushButton:disabled, QToolButton:disabled {{ color: {c['faint']}; border-color: {c['faint']}; }}
+QPushButton#generate {{ font-size: 25px; background: {c['text']}; color: {c['bg']}; border: 1px solid {c['text']}; }}
+QPushButton#generate:hover {{ background: {c['bright']}; }}
+QPushButton#generate:disabled {{ background: {c['faint']}; color: {c['dim']}; border-color: {c['dim']}; }}
+QPushButton#generate[short="true"] {{ background: {c['bad']}; border-color: {c['bad']}; }}
+QGroupBox {{ border: 1px dashed {c['dim']}; margin-top: 16px; padding: 10px 6px 6px 6px; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; font-family: "{disp}";
+    font-size: 20px; color: {c['text']}; background: {c['bg']}; }}
+QGroupBox:disabled::title {{ color: {c['dim']}; }}
+QLabel {{ background: transparent; }}
+QLabel#heading {{ font-family: "{disp}"; font-size: 21px; color: {c['text']}; }}
+QLabel#dim {{ color: {c['dim']}; }}
+QCheckBox {{ spacing: 8px; }}
+QCheckBox::indicator {{ width: 11px; height: 11px; border: 1px solid {c['dim']}; background: {c['field']}; }}
+QCheckBox::indicator:checked {{ background: {c['text']}; border-color: {c['text']}; }}
+QCheckBox::indicator:hover {{ border-color: {c['text']}; }}
+QScrollBar:vertical {{ background: {c['bg']}; width: 11px; margin: 0; border-left: 1px solid {c['faint']}; }}
+QScrollBar:horizontal {{ background: {c['bg']}; height: 11px; margin: 0; border-top: 1px solid {c['faint']}; }}
+QScrollBar::handle {{ background: {c['faint']}; border: 1px solid {c['dim']}; min-height: 24px; min-width: 24px; }}
+QScrollBar::handle:hover {{ background: {c['dim']}; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
+QProgressBar {{ border: 1px solid {c['dim']}; background: {c['field']}; text-align: center;
+    font-family: "{disp}"; font-size: 19px; color: {c['bright']}; }}
+QProgressBar::chunk {{ background: {c['faint']}; width: 9px; margin: 1px; }}
+QMenuBar {{ background: {c['bg']}; border-bottom: 1px solid {c['faint']}; font-family: "{disp}"; font-size: 20px; }}
+QMenuBar::item:selected {{ background: {c['text']}; color: {c['bg']}; }}
+QMenu {{ background: {c['panel']}; border: 1px solid {c['dim']}; }}
+QMenu::item {{ padding: 4px 20px; }}
+QMenu::item:selected {{ background: {c['text']}; color: {c['bg']}; }}
+QStatusBar {{ background: {c['panel']}; border-top: 1px solid {c['faint']}; }}
+QStatusBar QLabel, QStatusBar {{ font-family: "{disp}"; font-size: 19px; }}
+QSplitter::handle {{ background: {c['faint']}; width: 1px; }}
+QMessageBox {{ background: {c['bg']}; }}
+QListWidget#tagPopup {{ background: {c['panel']}; border: 1px solid {c['text']}; outline: none; }}
+QSlider::groove:horizontal {{ height: 6px; background: {c['field']}; border: 1px solid {c['faint']}; }}
+QSlider::sub-page:horizontal {{ background: {c['dim']}; border: 1px solid {c['faint']}; }}
+QSlider::handle:horizontal {{ background: {c['text']}; width: 10px; margin: -6px 0; border: none; }}
+QSlider::handle:horizontal:disabled {{ background: {c['faint']}; }}
+QLabel#baseThumb {{ border: 1px dashed {c['dim']}; color: {c['dim']}; }}
+"""
+
+
+def modern_qss() -> str:
+    c = T
+    return f"""
+QPushButton#generate {{ font-weight: 700; }}
+QPushButton#generate[short="true"] {{ color: {c['bad']}; }}
+QLabel#heading {{ font-weight: 600; }}
+QLabel#dim {{ color: {c['dim']}; }}
+QPlainTextEdit#storyEditor {{ font-family: serif; font-size: 16px; }}
+QListWidget#tagPopup {{ border: 1px solid {c['accent']}; border-radius: 6px; outline: none; }}
+QLabel#baseThumb {{ border: 1px dashed {c['dim']}; border-radius: 6px; color: {c['dim']}; }}
+"""
+
+
+class RetroStyle(QProxyStyle):
+    """Fusion, plus a chunky block text cursor in the retro themes."""
+
+    def pixelMetric(self, metric, option=None, widget=None):
+        if metric == QStyle.PM_TextCursorWidth and T.get("retro"):
+            return 8
+        return super().pixelMetric(metric, option, widget)
+
+
+class ScanlineOverlay(QWidget):
+    """Faint CRT scanlines and a vignette over the whole window (retro themes).
+    Transparent to the mouse; leaves the image viewer clean unless asked not to."""
+
+    def __init__(self, parent, exclude_fn=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.exclude_fn = exclude_fn
+        self._tile = None
+        parent.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == ev.Type.Resize:
+            self.setGeometry(obj.rect())
+            self.raise_()
+        return False
+
+    def paintEvent(self, _e):
+        if self._tile is None:
+            self._tile = QPixmap(4, 3)
+            self._tile.fill(Qt.transparent)
+            tp = QPainter(self._tile)
+            tp.fillRect(0, 2, 4, 1, QColor(0, 0, 0, 70))
+            tp.end()
+        p = QPainter(self)
+        r = self.rect()
+        ex = self.exclude_fn() if self.exclude_fn else None
+        if ex is not None and not ex.isNull():
+            from PySide6.QtGui import QRegion
+            p.setClipRegion(QRegion(r).subtracted(QRegion(ex)))
+        p.fillRect(r, QBrush(self._tile))
+        p.setClipping(False)
+        g = QRadialGradient(r.center(), max(r.width(), r.height()) * 0.75)
+        g.setColorAt(0.6, QColor(0, 0, 0, 0))
+        g.setColorAt(1.0, QColor(0, 0, 0, 90))
+        p.fillRect(r, g)
+        p.end()
+
+
+class TerminalCursor(QLabel):
+    """Blinking block cursor for the status bar."""
+
+    def __init__(self):
+        super().__init__("█")
+        self._t = QTimer(self, interval=530, timeout=self._blink)
+        self._t.start()
+        self._on = True
+
+    def _blink(self):
+        self._on = not self._on
+        self.setStyleSheet("" if self._on else "color: transparent;")
+
+
+class ZoomView(QGraphicsView):
+    """Image viewer: fits to the window by default; wheel to zoom at the cursor,
+    drag to pan, double-click to toggle between fit and 100%."""
+    zoomChanged = Signal(float)
+    MIN_ZOOM, MAX_ZOOM = 0.05, 16.0
+
+    def __init__(self):
+        super().__init__()
+        self.setScene(QGraphicsScene(self))
+        self.item = QGraphicsPixmapItem()
+        self.item.setTransformationMode(Qt.SmoothTransformation)
+        self.scene().addItem(self.item)
+        self.placeholder = self.scene().addText(
+            "Your images will appear here.\n\nWrite a prompt and press Generate (Ctrl+Enter).\n\n"
+            "Scroll to zoom · drag to move · double-click for 100%")
+        self.placeholder.setDefaultTextColor(qc("dim"))
+        self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
+        self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setMinimumSize(320, 320)
+        self.fit_mode = True
+        self.has_image = False
+        self._fx_t = None
+        self._fx_timer = QTimer(self, interval=16, timeout=self._fx_tick)
+        self._noise_table = []
+        self.restyle()
+
+    def restyle(self):
+        self.setBackgroundBrush(qc("field"))
+        self.placeholder.setDefaultTextColor(qc("dim"))
+        f = QFont(RETRO_DISPLAY if T["retro"] else self.font().family())
+        f.setPixelSize(22 if T["retro"] else 14)
+        self.placeholder.setFont(f)
+        txt = ("Your images will appear here.\n\nWrite a prompt and press Generate (Ctrl+Enter).\n\n"
+               "Scroll to zoom · drag to move · double-click for 100%")
+        self.placeholder.setPlainText(txt.upper() + "\n\n> _"
+                                      if T["retro"] else txt)
+        # colour table for static: black → theme phosphor (retro) or black → white
+        tint = qc("bright") if T["retro"] else QColor("#ffffff")
+        self._noise_table = [QColor(tint.red() * i // 255, tint.green() * i // 255,
+                                    tint.blue() * i // 255).rgb() for i in range(256)]
+        if not self.has_image:
+            self.scene().setSceneRect(self.placeholder.sceneBoundingRect())
+        self.viewport().update()
+
+    # ---- CRT static
+    def play_static(self, duration=0.36):
+        """A burst of analogue TV static with a rolling band and horizontal tearing."""
+        self._fx_t0 = time.monotonic()
+        self._fx_dur = duration
+        self._fx_t = 0.0
+        self._fx_timer.start()
+        self.viewport().update()
+
+    def _fx_tick(self):
+        t = (time.monotonic() - self._fx_t0) / self._fx_dur
+        if t >= 1.0:
+            self._fx_timer.stop()
+            self._fx_t = None
+            self.item.setPos(0, 0)
+        else:
+            self._fx_t = t
+            # horizontal hold wobble while the static is strong
+            jitter = random.randint(-10, 10) * (1 - t) if t < 0.6 else 0
+            self.item.setPos(jitter / max(self.zoom(), 0.01), 0)
+        self.viewport().update()
+
+    def drawForeground(self, painter, rect):
+        if self._fx_t is None:
+            return
+        t = self._fx_t
+        painter.save()
+        painter.resetTransform()
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
+        vr = self.viewport().rect()
+        strength = 1.0 if t < 0.28 else max(0.0, 1 - (t - 0.28) / 0.72) ** 1.6
+        # 1. snow: low-res random noise, blown up so it looks chunky like analogue static
+        nw, nh = max(1, vr.width() // 3), max(1, vr.height() // 3)
+        stride = (nw + 3) & ~3
+        buf = os.urandom(stride * nh)
+        img = QImage(buf, nw, nh, stride, QImage.Format_Indexed8)
+        img.setColorTable(self._noise_table)
+        painter.setOpacity(0.92 * strength)
+        painter.drawImage(vr, img)
+        painter.setOpacity(1.0)
+        # 2. rolling dark band (vertical hold)
+        band_h = vr.height() // 5
+        y = int(((t * 1.7) % 1.0) * (vr.height() + band_h)) - band_h
+        g = QLinearGradient(0, y, 0, y + band_h)
+        g.setColorAt(0, QColor(0, 0, 0, 0))
+        g.setColorAt(0.5, QColor(0, 0, 0, int(110 * strength)))
+        g.setColorAt(1, QColor(0, 0, 0, 0))
+        painter.fillRect(0, y, vr.width(), band_h, g)
+        # 3. bright tearing lines
+        line = qc("bright") if T["retro"] else QColor(255, 255, 255)
+        for _ in range(4):
+            line.setAlpha(int(random.randint(60, 170) * strength))
+            ly = random.randrange(max(1, vr.height()))
+            painter.fillRect(random.randint(-40, 0), ly, vr.width() + 40, random.randint(1, 5), line)
+        # 4. a quick flash as the "channel" changes
+        if t < 0.1:
+            flash = qc("bright") if T["retro"] else QColor(255, 255, 255)
+            flash.setAlpha(int(140 * (1 - t / 0.1)))
+            painter.fillRect(vr, flash)
+        painter.restore()
+
+    # ---- content
+    def set_image(self, pix: QPixmap, logical_size: tuple[int, int] | None = None):
+        """Show pix. logical_size lets a low-res preview occupy the final image's size,
+        so the zoom level doesn't jump when the full image arrives."""
+        first = not self.has_image
+        self.has_image = True
+        self.placeholder.hide()
+        self.item.setPixmap(pix)
+        scale = 1.0
+        if logical_size and pix.width() > 0:
+            scale = logical_size[0] / pix.width()
+        self.item.setScale(scale)
+        rect = self.item.sceneBoundingRect()
+        self.scene().setSceneRect(rect)
+        if self.fit_mode or first:
+            self.fit()
+        else:
+            self._update_sampling()
+
+    def clear_image(self):
+        self.has_image = False
+        self.item.setPixmap(QPixmap())
+        self.placeholder.show()
+        self.scene().setSceneRect(self.placeholder.sceneBoundingRect())
+        self.resetTransform()
+        self.fit()
+
+    # ---- zoom
+    def zoom(self) -> float:
+        return self.transform().m11()
+
+    def fit(self):
+        self.fit_mode = True
+        if self.has_image:
+            self.fitInView(self.item, Qt.KeepAspectRatio)
+        else:
+            self.centerOn(self.placeholder)
+        self._update_sampling()
+        self.zoomChanged.emit(self.zoom())
+
+    def set_zoom(self, z: float, anchor_under_mouse=False):
+        if not self.has_image:
+            return
+        z = max(self.MIN_ZOOM, min(self.MAX_ZOOM, z))
+        self.fit_mode = False
+        old = self.transformationAnchor()
+        if not anchor_under_mouse:
+            self.setTransformationAnchor(QGraphicsView.AnchorViewCenter)
+        self.setTransform(QTransform.fromScale(z, z))
+        self.setTransformationAnchor(old)
+        self._update_sampling()
+        self.zoomChanged.emit(self.zoom())
+
+    def zoom_by(self, factor: float, anchor_under_mouse=False):
+        self.set_zoom(self.zoom() * factor, anchor_under_mouse)
+
+    def actual_size(self):
+        self.set_zoom(1.0)
+
+    def _update_sampling(self):
+        # Show crisp pixels when zoomed right in, smooth when zoomed out.
+        z = self.zoom() * self.item.scale()
+        self.item.setTransformationMode(Qt.FastTransformation if z >= 2 else Qt.SmoothTransformation)
+
+    # ---- events
+    def wheelEvent(self, e):
+        if not self.has_image:
+            return
+        steps = e.angleDelta().y() / 120.0
+        if steps:
+            self.zoom_by(1.2 ** steps, anchor_under_mouse=True)
+
+    def mouseDoubleClickEvent(self, e):
+        if not self.has_image:
+            return
+        if self.fit_mode or abs(self.zoom() - 1.0) > 0.01:
+            self.set_zoom(1.0, anchor_under_mouse=True)
+        else:
+            self.fit()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.fit_mode:
+            self.fit()
+
+
+def badge_icon(pix: QPixmap, count: int, size=96) -> QIcon:
+    """Thumbnail with a "×N" badge, used for batch tiles in the history strip."""
+    thumb = pix.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    canvas = QPixmap(size, size)
+    canvas.fill(Qt.transparent)
+    p = QPainter(canvas)
+    p.setRenderHint(QPainter.Antialiasing)
+    x, y = (size - thumb.width()) // 2, (size - thumb.height()) // 2
+    if count > 1:
+        # stacked-cards look behind the thumbnail
+        p.setPen(Qt.NoPen)
+        stack = qc("accent")
+        stack.setAlpha(90)
+        p.setBrush(stack)
+        p.drawRoundedRect(x + 5, y - 3, thumb.width() - 4, thumb.height(), 4, 4)
+    p.drawPixmap(x, y + (2 if count > 1 else 0), thumb)
+    if count > 1:
+        f = QFont(RETRO_DISPLAY) if T["retro"] else QFont()
+        f.setBold(not T["retro"])
+        f.setPixelSize(18 if T["retro"] else 13)
+        p.setFont(f)
+        text = f"×{count}"
+        w = p.fontMetrics().horizontalAdvance(text) + 10
+        r = canvas.rect().adjusted(size - w - 3, size - 22, -3, -3)
+        p.setBrush(qc("accent"))
+        p.drawRoundedRect(r, 0 if T["retro"] else 8, 0 if T["retro"] else 8)
+        p.setPen(qc("bg") if T["retro"] else QColor("white"))
+        p.drawText(r, Qt.AlignCenter, text)
+    p.end()
+    return QIcon(canvas)
+
+
+class TagDelegate(QStyledItemDelegate):
+    """Row = tag on the left, how common it is on the right, plus a confidence bar."""
+
+    def paint(self, p, opt, index):
+        p.save()
+        r = opt.rect
+        selected = bool(opt.state & QStyle.State_Selected)
+        if selected:
+            p.fillRect(r, qc("text") if T["retro"] else qc("accent"))
+        fg = qc("bg") if selected and T["retro"] else (QColor("white") if selected else qc("text"))
+        dim = fg if selected else qc("dim")
+        tag, count, conf = index.data(Qt.UserRole)
+        # confidence bar along the left edge
+        bar_h = int((r.height() - 6) * max(0.15, min(1.0, conf)))
+        p.fillRect(r.left() + 3, r.bottom() - 3 - bar_h, 3, bar_h, dim)
+        p.setPen(fg)
+        p.drawText(r.adjusted(12, 0, -70, 0), Qt.AlignVCenter | Qt.AlignLeft,
+                   p.fontMetrics().elidedText(tag, Qt.ElideRight, r.width() - 86))
+        p.setPen(dim)
+        p.drawText(r.adjusted(0, 0, -8, 0), Qt.AlignVCenter | Qt.AlignRight, fmt_count(count))
+        p.restore()
+
+    def sizeHint(self, opt, index):
+        return QSize(200, 24)
+
+
+def fmt_count(n: int) -> str:
+    if n >= 10000:
+        return "10k+"
+    if n >= 1000:
+        return f"{n / 1000:.1f}k"
+    return str(n)
+
+
+class TagCompleter(QObject):
+    """NovelAI-style tag suggestions for a prompt box. As you type a tag, a list of
+    matching tags pops up under the cursor; ↑/↓ to choose, Tab/Enter to insert, Esc to close."""
+    SEPARATORS = ",\n|"
+    STRIP = " \t{}[]()"
+
+    def __init__(self, win: "MainWindow", editor, model_fn):
+        super().__init__(editor)
+        self.win, self.editor, self.model_fn = win, editor, model_fn
+        self.cache: dict[tuple, list] = {}
+        self.seq = 0
+        self.fallback_model: str | None = None
+        self._suppress = False
+        self._span = (0, 0)
+        self._workers: list[QThread] = []
+        self.timer = QTimer(self, singleShot=True, interval=200, timeout=self.query)
+        self.popup = QListWidget(win)
+        self.popup.setObjectName("tagPopup")
+        self.popup.setFocusPolicy(Qt.NoFocus)
+        self.popup.setItemDelegate(TagDelegate(self.popup))
+        self.popup.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.popup.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.popup.setMouseTracking(True)
+        self.popup.itemClicked.connect(lambda it: self.accept(it))
+        self.popup.hide()
+        editor.destroyed.connect(self.popup.deleteLater)
+        editor.installEventFilter(self)
+        if isinstance(editor, QLineEdit):
+            editor.textEdited.connect(self.on_edit)
+        else:
+            editor.textChanged.connect(self.on_edit)
+
+    # ---- text helpers
+    def _text_and_pos(self):
+        if isinstance(self.editor, QLineEdit):
+            return self.editor.text(), self.editor.cursorPosition()
+        return self.editor.toPlainText(), self.editor.textCursor().position()
+
+    def fragment(self):
+        text, pos = self._text_and_pos()
+        before = text[:pos]
+        start = max(before.rfind(c) for c in self.SEPARATORS) + 1
+        weight = before.rfind("::")   # V4+ weighting syntax, e.g. 1.2::tag::
+        if weight >= 0 and weight + 2 > start:
+            start = weight + 2
+        while start < pos and text[start] in self.STRIP:
+            start += 1
+        end = pos
+        while end < len(text) and text[end] not in self.SEPARATORS and text[end] not in "{}[]()":
+            if text.startswith("::", end):
+                break
+            end += 1
+        frag = text[start:pos]
+        return frag, start, end
+
+    # ---- flow
+    def on_edit(self, *_):
+        if self._suppress or not self.editor.hasFocus() or not self.win.cfg.get("tag_suggest", True):
+            return
+        frag, _s, _e = self.fragment()
+        if len(frag.strip()) < 2 or frag.strip().replace(".", "").isdigit():
+            self.hide()
+            return
+        self.timer.start()
+
+    def query(self):
+        token = self.win.cfg.get("token", "").strip()
+        frag, start, end = self.fragment()
+        frag = frag.strip()
+        if not token or len(frag) < 2:
+            return self.hide()
+        model = self.fallback_model or self.model_fn() or "nai-diffusion-4-5-full"
+        key = (model, frag.lower())
+        self._span = (start, end)
+        if key in self.cache:
+            return self.show_tags(self.cache[key])
+        self.seq += 1
+        seq = self.seq
+        w = CallWorker(suggest_tags, token, model, frag)
+
+        def ok(tags, seq=seq, key=key):
+            self.cache[key] = tags
+            if seq == self.seq:
+                self.show_tags(tags)
+
+        def err(msg, seq=seq, model=model):
+            # Some newer model ids may not have their own tag list yet: fall back to V4.5's.
+            if self.fallback_model is None and model != "nai-diffusion-4-5-full" and "HTTP 4" in msg:
+                self.fallback_model = "nai-diffusion-4-5-full"
+                if seq == self.seq:
+                    self.query()
+        w.result.connect(ok)
+        w.failed.connect(err)
+        w.finished.connect(lambda w=w: self._workers.remove(w) if w in self._workers else None)
+        self._workers.append(w)
+        w.start()
+
+    def show_tags(self, tags):
+        frag, start, end = self.fragment()
+        if not tags or not self.editor.hasFocus() or not self.editor.isVisible() or len(frag.strip()) < 2:
+            return self.hide()
+        self._span = (start, end)
+        self.popup.clear()
+        for t in tags[:10]:
+            it = QListWidgetItem(t["tag"])
+            it.setData(Qt.UserRole, (t["tag"], int(t.get("count", 0)), float(t.get("confidence", 0.5))))
+            self.popup.addItem(it)
+        self.popup.setCurrentRow(0)
+        self.place()
+        self.popup.show()
+        self.popup.raise_()
+
+    def place(self):
+        if isinstance(self.editor, QLineEdit):
+            cr = self.editor.cursorRect()
+        else:
+            cr = self.editor.cursorRect()
+            cr.translate(self.editor.viewport().pos())
+        rows = self.popup.count()
+        w, h = 340, rows * 24 + 4
+        win = self.win
+        pt = self.editor.mapTo(win, cr.bottomLeft())
+        x = min(max(4, pt.x() - 8), win.width() - w - 4)
+        y = pt.y() + 4
+        if y + h > win.height() - 4:     # not enough room below: open above
+            y = self.editor.mapTo(win, cr.topLeft()).y() - h - 4
+        self.popup.setGeometry(x, max(4, y), w, h)
+
+    def hide(self):
+        self.timer.stop()
+        self.popup.hide()
+
+    def accept(self, item=None):
+        item = item or self.popup.currentItem()
+        if not item:
+            return self.hide()
+        tag = item.data(Qt.UserRole)[0]
+        _frag, start, end = self.fragment()
+        text, _pos = self._text_and_pos()
+        rest = text[end:].lstrip(" ")
+        insert = tag if rest.startswith((",", ")", "]", "}", ":")) else tag + ", "
+        self._suppress = True
+        if isinstance(self.editor, QLineEdit):
+            new = text[:start] + insert + text[end:]
+            self.editor.setText(new)
+            self.editor.setCursorPosition(start + len(insert))
+        else:
+            cur = self.editor.textCursor()
+            cur.setPosition(start)
+            cur.setPosition(end, QTextCursor.KeepAnchor)
+            cur.insertText(insert)
+            self.editor.setTextCursor(cur)
+        self._suppress = False
+        self.hide()
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t == ev.Type.FocusOut:
+            QTimer.singleShot(150, lambda: (not self.editor.hasFocus()) and self.hide())
+        elif t == ev.Type.KeyPress and self.popup.isVisible():
+            k = ev.key()
+            if k == Qt.Key_Down:
+                self.popup.setCurrentRow((self.popup.currentRow() + 1) % self.popup.count())
+                return True
+            if k == Qt.Key_Up:
+                self.popup.setCurrentRow((self.popup.currentRow() - 1) % self.popup.count())
+                return True
+            if k in (Qt.Key_Tab, Qt.Key_Return, Qt.Key_Enter) and not (ev.modifiers() & Qt.ControlModifier):
+                self.accept()
+                return True
+            if k == Qt.Key_Escape:
+                self.hide()
+                return True
+            if k in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Home, Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown) \
+                    or ev.modifiers() & Qt.ControlModifier:
+                self.hide()
+        return False
+
+
+class CharacterRow(QWidget):
+    def __init__(self, on_remove):
+        super().__init__()
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.prompt = QLineEdit()
+        self.prompt.setPlaceholderText("Character prompt, e.g. girl, red hair, smiling")
+        self.uc = QLineEdit()
+        self.uc.setPlaceholderText("Character undesired (optional)")
+        rm = QToolButton()
+        rm.setText("✕")
+        rm.setToolTip("Remove character")
+        rm.clicked.connect(lambda: on_remove(self))
+        lay.addWidget(self.prompt, 3)
+        lay.addWidget(self.uc, 2)
+        lay.addWidget(rm)
+
+
+HEADINGS: list = []      # (label, base text) — reworded when the theme changes
+
+
+def heading_text(base: str) -> str:
+    return f"> {base.upper()}" if T["retro"] else base
+
+
+def labelled(text):
+    lab = QLabel(heading_text(text))
+    lab.setObjectName("heading")
+    lab.setProperty("baseText", text)
+    return lab
+
+
+def make_icon_pixmap(size=256) -> QPixmap:
+    """Draws the app icon (a quill over a gradient tile) so nothing external is needed."""
+    pix = QPixmap(size, size)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    grad = QLinearGradient(0, 0, size, size)
+    grad.setColorAt(0, QColor("#2b2f6b"))
+    grad.setColorAt(1, QColor("#7a3fb0"))
+    path = QPainterPath()
+    path.addRoundedRect(size * 0.04, size * 0.04, size * 0.92, size * 0.92, size * 0.2, size * 0.2)
+    p.fillPath(path, grad)
+    # quill
+    q = QPainterPath()
+    q.moveTo(size * 0.72, size * 0.18)
+    q.cubicTo(size * 0.40, size * 0.24, size * 0.28, size * 0.52, size * 0.30, size * 0.74)
+    q.cubicTo(size * 0.50, size * 0.70, size * 0.70, size * 0.48, size * 0.72, size * 0.18)
+    p.fillPath(q, QColor("#f5e9c8"))
+    pen = p.pen()
+    pen.setColor(QColor("#f5e9c8"))
+    pen.setWidthF(size * 0.03)
+    pen.setCapStyle(Qt.RoundCap)
+    p.setPen(pen)
+    p.drawLine(int(size * 0.30), int(size * 0.74), int(size * 0.22), int(size * 0.84))
+    # sparkle
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#ffd36b"))
+    s = QPainterPath()
+    cx, cy, r = size * 0.70, size * 0.70, size * 0.11
+    s.moveTo(cx, cy - r)
+    s.quadTo(cx, cy, cx + r, cy)
+    s.quadTo(cx, cy, cx, cy + r)
+    s.quadTo(cx, cy, cx - r, cy)
+    s.quadTo(cx, cy, cx, cy - r)
+    p.drawPath(s)
+    p.end()
+    return pix
+
+
+# ----------------------------------------------------------------------------
+# Image tab
+# ----------------------------------------------------------------------------
+
+class ImageTab(QWidget):
+    def __init__(self, win: "MainWindow"):
+        super().__init__()
+        self.win = win
+        self.cfg = win.cfg
+        self.worker: ImageWorker | None = None
+        self.current_bytes: bytes | None = None
+        self.current_seed: int | None = None
+        self.characters: list[CharacterRow] = []
+        self._last_family = None
+
+        split = QSplitter(Qt.Horizontal, self)
+        outer = QHBoxLayout(self)
+        outer.addWidget(split)
+
+        # ---- left: controls in a scroll area
+        controls = QWidget()
+        form = QVBoxLayout(controls)
+
+        self.model = QComboBox()
+        for name, mid in IMAGE_MODELS:
+            self.model.addItem(name, mid)
+        form.addWidget(labelled("Model"))
+        form.addWidget(self.model)
+
+        form.addWidget(labelled("Prompt"))
+        self.prompt = QPlainTextEdit()
+        self.prompt.setPlaceholderText("1girl, silver hair, starry night, city lights, looking at viewer")
+        self.prompt.setMinimumHeight(110)
+        form.addWidget(self.prompt)
+
+        qrow = QHBoxLayout()
+        self.quality = QCheckBox("Add quality tags")
+        self.quality.setChecked(True)
+        self.quality_tags = QLineEdit()
+        self.quality_tags.setToolTip("Appended to the end of your prompt when the box is ticked.")
+        qrow.addWidget(self.quality)
+        qrow.addWidget(self.quality_tags, 1)
+        form.addLayout(qrow)
+
+        form.addWidget(labelled("Undesired content"))
+        self.negative = QPlainTextEdit()
+        self.negative.setMinimumHeight(70)
+        form.addWidget(self.negative)
+        model_fn = lambda: self.model.currentData()  # noqa: E731
+        self.completers = [TagCompleter(win, self.prompt, model_fn),
+                           TagCompleter(win, self.negative, model_fn)]
+
+        # base image (img2img)
+        self.base: dict | None = None
+        self.base_box = QGroupBox("Base image (img2img)")
+        bb = QVBoxLayout(self.base_box)
+        top = QHBoxLayout()
+        self.base_thumb = QLabel()
+        self.base_thumb.setFixedSize(76, 76)
+        self.base_thumb.setAlignment(Qt.AlignCenter)
+        self.base_thumb.setObjectName("baseThumb")
+        top.addWidget(self.base_thumb)
+        col = QVBoxLayout()
+        self.base_info = QLabel()
+        self.base_info.setWordWrap(True)
+        self.base_info.setObjectName("dim")
+        col.addWidget(self.base_info)
+        brow = QHBoxLayout()
+        self.base_load = QPushButton("Load file…")
+        self.base_load.setToolTip("Use an image from your computer as the base")
+        self.base_load.clicked.connect(self.load_base_file)
+        self.base_clear = QPushButton("Remove")
+        self.base_clear.clicked.connect(self.clear_base)
+        brow.addWidget(self.base_load)
+        brow.addWidget(self.base_clear)
+        brow.addStretch(1)
+        col.addLayout(brow)
+        top.addLayout(col, 1)
+        bb.addLayout(top)
+        sf = QFormLayout()
+        self.strength, s_row = self._slider_pair(0.01, 0.99, 0.7,
+            "Strength: how much the image may change. Low keeps it close to the base; "
+            "high treats the base as a loose guide.")
+        self.noise, n_row = self._slider_pair(0.0, 0.99, 0.0,
+            "Noise: adds fresh noise to the base before generating — brings in new detail "
+            "and texture. Usually keep it below Strength.")
+        sf.addRow("Strength", s_row)
+        sf.addRow("Noise", n_row)
+        bb.addLayout(sf)
+        self.strength.valueChanged.connect(self.update_cost)
+        form.addWidget(self.base_box)
+
+        # characters
+        self.char_box = QGroupBox("Characters (V4 and newer)")
+        cb = QVBoxLayout(self.char_box)
+        self.char_list = QVBoxLayout()
+        cb.addLayout(self.char_list)
+        add_char = QPushButton("+ Add character")
+        add_char.clicked.connect(lambda: self.add_character())
+        cb.addWidget(add_char)
+        hint = QLabel("Describe each person separately; the base prompt sets the scene.")
+        hint.setWordWrap(True)
+        hint.setObjectName("dim")
+        cb.addWidget(hint)
+        form.addWidget(self.char_box)
+
+        # size
+        sz = QGroupBox("Size")
+        szl = QFormLayout(sz)
+        self.size_preset = QComboBox()
+        for name, w, h in SIZE_PRESETS:
+            self.size_preset.addItem(name, (w, h))
+        self.width_ = QSpinBox()
+        self.height_ = QSpinBox()
+        for sb in (self.width_, self.height_):
+            sb.setRange(64, 2048)
+            sb.setSingleStep(64)
+        szl.addRow("Preset", self.size_preset)
+        wh = QHBoxLayout()
+        wh.addWidget(self.width_)
+        wh.addWidget(QLabel("×"))
+        wh.addWidget(self.height_)
+        szl.addRow("Width × height", wh)
+        form.addWidget(sz)
+
+        # sampling
+        smp = QGroupBox("Sampling")
+        sl = QFormLayout(smp)
+        self.steps = QSpinBox()
+        self.steps.setRange(1, 50)
+        self.scale = QDoubleSpinBox()
+        self.scale.setRange(0, 10)
+        self.scale.setSingleStep(0.1)
+        self.scale.setDecimals(1)
+        self.rescale = QDoubleSpinBox()
+        self.rescale.setRange(0, 1)
+        self.rescale.setSingleStep(0.02)
+        self.rescale.setDecimals(2)
+        self.sampler = QComboBox()
+        for name, sid in SAMPLERS:
+            self.sampler.addItem(name, sid)
+        self.schedule = QComboBox()
+        self.schedule.addItems(SCHEDULES)
+        self.variety = QCheckBox("Variety boost")
+        self.variety.setToolTip("Skips guidance at high noise levels for more varied compositions (V4/V4.5).")
+        seedrow = QHBoxLayout()
+        self.seed = QLineEdit()
+        self.seed.setPlaceholderText("random")
+        self.seed.setValidator(QRegularExpressionValidator(QRegularExpression(r"\d{0,10}")))
+        reuse = QToolButton()
+        reuse.setText("↺")
+        reuse.setToolTip("Reuse the seed of the image being shown")
+        reuse.clicked.connect(self.reuse_seed)
+        clear = QToolButton()
+        clear.setText("🎲")
+        clear.setToolTip("Random seed")
+        clear.clicked.connect(lambda: self.seed.clear())
+        seedrow.addWidget(self.seed, 1)
+        seedrow.addWidget(reuse)
+        seedrow.addWidget(clear)
+        self.count = QSpinBox()
+        self.count.setRange(1, 8)
+        self.count.setToolTip("Images are requested one after another (each costs Anlas unless free).")
+        sl.addRow("Steps", self.steps)
+        sl.addRow("Prompt guidance", self.scale)
+        sl.addRow("Guidance rescale", self.rescale)
+        sl.addRow("Sampler", self.sampler)
+        sl.addRow("Noise schedule", self.schedule)
+        sl.addRow("Seed", seedrow)
+        sl.addRow("Images", self.count)
+        sl.addRow("", self.variety)
+        form.addWidget(smp)
+
+        self.opus_free = QCheckBox("Keep within Opus free-generation limits")
+        self.opus_free.setToolTip("Caps size to 1024×1024 pixels' worth and steps to 28 so Opus "
+                                  "members don't spend Anlas (V5 has its own weekly allowance).")
+        form.addWidget(self.opus_free)
+        self.live = QCheckBox("Live preview (watch each step as it's made)")
+        self.live.setToolTip("Streams the in-progress image from NovelAI, like the website does.")
+        form.addWidget(self.live)
+        form.addStretch(1)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(controls)
+        scroll.setMinimumWidth(380)
+        scroll.setFrameShape(QFrame.NoFrame)
+
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.addWidget(scroll, 1)
+        btns = QHBoxLayout()
+        self.gen_btn = QPushButton("Generate")
+        self.gen_btn.setDefault(True)
+        self.gen_btn.setMinimumHeight(36)
+        self.gen_btn.setObjectName("generate")
+        self.gen_btn.clicked.connect(self.generate)
+        self.stop_btn = QPushButton("Stop")
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.clicked.connect(self.stop)
+        btns.addWidget(self.gen_btn, 3)
+        btns.addWidget(self.stop_btn, 1)
+        ll.addLayout(btns)
+        split.addWidget(left)
+
+        # ---- right: preview + batch strip + history
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        self.view = ZoomView()
+        rl.addWidget(self.view, 1)
+        self.step_bar = QProgressBar()
+        self.step_bar.setTextVisible(True)
+        self.step_bar.setFixedHeight(18)
+        self.step_bar.hide()
+        rl.addWidget(self.step_bar)
+        self.info = QLabel("")
+        self.info.setObjectName("dim")
+        self.info.setWordWrap(True)
+        self.info.setMinimumHeight(42)
+        self.info.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        rl.addWidget(self.info)
+        act = QHBoxLayout()
+        self.fit_btn = QPushButton("Fit")
+        self.fit_btn.setToolTip("Fit the image to the window (Ctrl+0)")
+        self.one_btn = QPushButton("100%")
+        self.one_btn.setToolTip("Actual pixels (Ctrl+1). Double-clicking the image also toggles this.")
+        self.zoom_out_btn = QToolButton()
+        self.zoom_out_btn.setText("−")
+        self.zoom_out_btn.setToolTip("Zoom out (Ctrl+−)")
+        self.zoom_in_btn = QToolButton()
+        self.zoom_in_btn.setText("+")
+        self.zoom_in_btn.setToolTip("Zoom in (Ctrl++) — or scroll over the image")
+        self.zoom_label = QLabel("")
+        self.zoom_label.setMinimumWidth(48)
+        self.zoom_label.setObjectName("dim")
+        self.fit_btn.clicked.connect(self.view.fit)
+        self.one_btn.clicked.connect(self.view.actual_size)
+        self.zoom_in_btn.clicked.connect(lambda: self.view.zoom_by(1.25))
+        self.zoom_out_btn.clicked.connect(lambda: self.view.zoom_by(0.8))
+        self.view.zoomChanged.connect(self.on_zoom_changed)
+        self.base_btn = QPushButton("Use as base")
+        self.base_btn.setToolTip("Generate from this image (img2img) with Strength and Noise")
+        self.base_btn.clicked.connect(self.use_current_as_base)
+        self.save_btn = QPushButton("Save as…")
+        self.copy_btn = QPushButton("Copy")
+        self.folder_btn = QPushButton("Open output folder")
+        self.save_btn.clicked.connect(self.save_as)
+        self.copy_btn.clicked.connect(self.copy_image)
+        self.folder_btn.clicked.connect(self.open_folder)
+        for b in (self.save_btn, self.copy_btn, self.fit_btn, self.one_btn,
+                  self.zoom_in_btn, self.zoom_out_btn, self.base_btn):
+            b.setEnabled(False)
+        for w in (self.fit_btn, self.one_btn, self.zoom_out_btn, self.zoom_in_btn, self.zoom_label):
+            act.addWidget(w)
+        act.addSpacing(12)
+        act.addWidget(self.base_btn)
+        self.more_btn = QToolButton()
+        self.more_btn.setText("More ▾")
+        self.more_btn.setPopupMode(QToolButton.InstantPopup)
+        self.more_menu = QMenu(self.more_btn)
+        self.more_menu.aboutToShow.connect(lambda: self.fill_image_menu(self.more_menu))
+        self.more_btn.setMenu(self.more_menu)
+        self.more_btn.setEnabled(False)
+        act.addWidget(self.more_btn)
+        act.addWidget(self.save_btn)
+        act.addWidget(self.copy_btn)
+        act.addStretch(1)
+        act.addWidget(self.folder_btn)
+        rl.addLayout(act)
+
+        # images in the selected batch (only shown for batches of 2+)
+        self.batch_label = QLabel("")
+        self.batch_label.setObjectName("heading")
+        self.batch_strip = QListWidget()
+        self.batch_strip.setViewMode(QListWidget.IconMode)
+        self.batch_strip.setFlow(QListWidget.LeftToRight)
+        self.batch_strip.setWrapping(False)
+        self.batch_strip.setIconSize(QSize(60, 60))
+        self.batch_strip.setFixedHeight(92)
+        self.batch_strip.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.batch_strip.setStyleSheet(strip_style())
+        self.batch_strip.setMovement(QListWidget.Static)
+        self.batch_strip.currentItemChanged.connect(self.show_batch_image)
+        self.batch_box = QWidget()
+        bl = QVBoxLayout(self.batch_box)
+        bl.setContentsMargins(0, 4, 0, 0)
+        bl.addWidget(self.batch_label)
+        bl.addWidget(self.batch_strip)
+        self.batch_box.hide()
+        rl.addWidget(self.batch_box)
+
+        hist_label = labelled("History")
+        hist_label.setToolTip("One tile per generation; batches show a ×N badge.")
+        rl.addWidget(hist_label)
+        self.history = QListWidget()
+        self.history.setViewMode(QListWidget.IconMode)
+        self.history.setFlow(QListWidget.LeftToRight)
+        self.history.setWrapping(False)
+        self.history.setIconSize(QSize(84, 84))
+        self.history.setFixedHeight(122)
+        self.history.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.history.setMovement(QListWidget.Static)
+        self.history.setStyleSheet(strip_style())
+        self.history.currentItemChanged.connect(self.show_batch)
+        rl.addWidget(self.history)
+        for w in (self.view, self.batch_strip, self.history):
+            w.setContextMenuPolicy(Qt.CustomContextMenu)
+            w.customContextMenuRequested.connect(lambda pos, w=w: self.image_menu(w, pos))
+        for keys, slot in (("Ctrl+0", self.view.fit), ("Ctrl+1", self.view.actual_size),
+                           ("Ctrl++", lambda: self.view.zoom_by(1.25)),
+                           ("Ctrl+=", lambda: self.view.zoom_by(1.25)),
+                           ("Ctrl+-", lambda: self.view.zoom_by(0.8))):
+            QShortcut(QKeySequence(keys), self, activated=slot, context=Qt.WidgetWithChildrenShortcut)
+        split.addWidget(right)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setSizes([420, 800])
+
+        QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.generate,
+                  context=Qt.WidgetWithChildrenShortcut)
+
+        self.model.currentIndexChanged.connect(self.on_model_changed)
+        self.size_preset.currentIndexChanged.connect(self.on_preset_changed)
+        self.width_.valueChanged.connect(self.on_dims_edited)
+        self.height_.valueChanged.connect(self.on_dims_edited)
+        self.load_settings()
+        self._estimate = {"label": "", "total": 0}
+        self._batch = None
+        self._dims = None
+        self.batches: dict[int, dict] = {}   # id -> batch; Qt items only hold the id
+        for sig in (self.model.currentIndexChanged, self.width_.valueChanged, self.height_.valueChanged,
+                    self.steps.valueChanged, self.count.valueChanged, self.opus_free.toggled):
+            sig.connect(self.update_cost)
+        self.refresh_base_ui()
+
+    # ---- settings
+    def load_settings(self):
+        s = self.cfg.get("image", {})
+        idx = self.model.findData(s.get("model", "nai-diffusion-4-5-full"))
+        self.model.setCurrentIndex(max(idx, 0))
+        self.on_model_changed(force=True)
+        self.prompt.setPlainText(s.get("prompt", ""))
+        if "negative" in s:
+            self.negative.setPlainText(s["negative"])
+        if "quality_tags" in s:
+            self.quality_tags.setText(s["quality_tags"])
+        self.quality.setChecked(s.get("quality", True))
+        w, h = s.get("width", 832), s.get("height", 1216)
+        self.width_.blockSignals(True)
+        self.height_.blockSignals(True)
+        self.width_.setValue(w)
+        self.height_.setValue(h)
+        self.width_.blockSignals(False)
+        self.height_.blockSignals(False)
+        self.on_dims_edited()
+        self.steps.setValue(s.get("steps", 28))
+        self.scale.setValue(s.get("scale", 5.0))
+        self.rescale.setValue(s.get("cfg_rescale", 0.0))
+        self.sampler.setCurrentIndex(max(self.sampler.findData(s.get("sampler", "k_euler_ancestral")), 0))
+        self.schedule.setCurrentText(s.get("schedule", "karras"))
+        self.variety.setChecked(s.get("variety", False))
+        self.count.setValue(s.get("count", 1))
+        self.opus_free.setChecked(s.get("opus_free", True))
+        self.live.setChecked(s.get("live", True))
+        self.strength.setValue(s.get("strength", 0.7))
+        self.noise.setValue(s.get("noise", 0.0))
+        for c in s.get("characters", []):
+            row = self.add_character()
+            row.prompt.setText(c.get("prompt", ""))
+            row.uc.setText(c.get("uc", ""))
+
+    def store_settings(self):
+        self.cfg.set("image", {
+            "model": self.model.currentData(),
+            "prompt": self.prompt.toPlainText(),
+            "negative": self.negative.toPlainText(),
+            "quality": self.quality.isChecked(),
+            "quality_tags": self.quality_tags.text(),
+            "width": self.width_.value(), "height": self.height_.value(),
+            "steps": self.steps.value(), "scale": self.scale.value(),
+            "cfg_rescale": self.rescale.value(),
+            "sampler": self.sampler.currentData(), "schedule": self.schedule.currentText(),
+            "variety": self.variety.isChecked(), "count": self.count.value(),
+            "opus_free": self.opus_free.isChecked(),
+            "live": self.live.isChecked(),
+            "strength": self.strength.value(), "noise": self.noise.value(),
+            "characters": [{"prompt": r.prompt.text(), "uc": r.uc.text()} for r in self.characters],
+        })
+
+    # ---- UI reactions
+    def on_model_changed(self, *_args, force=False):
+        model = self.model.currentData()
+        family = "v4" if is_v4_plus(model) else "v3"
+        self.char_box.setEnabled(family == "v4")
+        if family != self._last_family or force:
+            old_q = QUALITY_V3 if self._last_family == "v3" else QUALITY_V4
+            old_uc = UC_V3 if self._last_family == "v3" else UC_V4
+            if force or self.quality_tags.text().strip() in ("", old_q):
+                self.quality_tags.setText(QUALITY_V4 if family == "v4" else QUALITY_V3)
+            if force or self.negative.toPlainText().strip() in ("", old_uc):
+                self.negative.setPlainText(UC_V4 if family == "v4" else UC_V3)
+            self._last_family = family
+
+    def on_preset_changed(self):
+        w, h = self.size_preset.currentData()
+        if w and h:
+            self.width_.blockSignals(True)
+            self.height_.blockSignals(True)
+            self.width_.setValue(w)
+            self.height_.setValue(h)
+            self.width_.blockSignals(False)
+            self.height_.blockSignals(False)
+
+    def on_dims_edited(self):
+        w, h = self.width_.value(), self.height_.value()
+        self.size_preset.blockSignals(True)
+        idx = next((i for i, (_, pw, ph) in enumerate(SIZE_PRESETS) if (pw, ph) == (w, h)),
+                   len(SIZE_PRESETS) - 1)
+        self.size_preset.setCurrentIndex(idx)
+        self.size_preset.blockSignals(False)
+
+    def add_character(self) -> CharacterRow:
+        if len(self.characters) >= 6:
+            self.win.flash("Up to 6 characters are supported here.")
+            return self.characters[-1]
+        row = CharacterRow(self.remove_character)
+        model_fn = lambda: self.model.currentData()  # noqa: E731
+        TagCompleter(self.win, row.prompt, model_fn)
+        TagCompleter(self.win, row.uc, model_fn)
+        self.characters.append(row)
+        self.char_list.addWidget(row)
+        return row
+
+    def remove_character(self, row):
+        self.characters.remove(row)
+        row.setParent(None)
+        row.deleteLater()
+
+    def reuse_seed(self):
+        if self.current_seed is not None:
+            self.seed.setText(str(self.current_seed))
+
+    # ---- base image (img2img)
+    def _slider_pair(self, lo, hi, default, tip):
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        slider = QSlider(Qt.Horizontal)
+        slider.setRange(int(lo * 100), int(hi * 100))
+        spin = QDoubleSpinBox()
+        spin.setRange(lo, hi)
+        spin.setSingleStep(0.01)
+        spin.setDecimals(2)
+        spin.setFixedWidth(78)
+        slider.valueChanged.connect(lambda v: spin.setValue(v / 100))
+        spin.valueChanged.connect(lambda v: slider.setValue(round(v * 100)))
+        spin.setValue(default)
+        slider.setValue(round(default * 100))
+        for w in (row, slider, spin):
+            w.setToolTip(tip)
+        lay.addWidget(slider, 1)
+        lay.addWidget(spin)
+        spin._slider = slider
+        return spin, row
+
+    def refresh_base_ui(self):
+        has = self.base is not None
+        for w in (self.strength, self.noise, self.strength._slider, self.noise._slider, self.base_clear):
+            w.setEnabled(has)
+        if has:
+            pix = QPixmap()
+            pix.loadFromData(self.base["data"])
+            self.base_thumb.setPixmap(pix.scaled(72, 72, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            self.base_info.setText(f"{self.base['w']}×{self.base['h']} · {self.base['source']}\n"
+                                   "Generate will now work from this image.")
+        else:
+            self.base_thumb.clear()
+            self.base_thumb.setText("—")
+            self.base_info.setText("No base image. Click “Use as base” under any generated image "
+                                   "(or right-click it), or load one from a file.")
+        self.update_cost()
+
+    def set_base(self, data: bytes, source: str):
+        img = QImage()
+        if not img.loadFromData(data):
+            self.win.error("Can't use that image", "The file couldn't be read as an image.")
+            return
+        w, h = img.width(), img.height()
+        # keep within NovelAI's sizes: ≤ 2048 a side, ≤ 1536×2048 area, multiples of 64
+        f = min(1.0, 2048 / max(w, h), (1536 * 2048 / (w * h)) ** 0.5)
+        w, h = max(64, int(w * f) // 64 * 64), max(64, int(h * f) // 64 * 64)
+        self.base = {"data": data, "w": w, "h": h, "source": source}
+        # Generate at the base's size, like NovelAI's site does.
+        for sb, v in ((self.width_, w), (self.height_, h)):
+            sb.blockSignals(True)
+            sb.setValue(v)
+            sb.blockSignals(False)
+        self.on_dims_edited()
+        self.refresh_base_ui()
+        self.win.flash(f"Base image set ({w}×{h}). Adjust Strength/Noise, then Generate.")
+
+    def use_current_as_base(self):
+        if not self.current_bytes:
+            return
+        info = getattr(self, "current_info", {}) or {}
+        self.set_base(self.current_bytes, f"seed {info.get('seed', self.current_seed)}")
+
+    def load_base_file(self):
+        fn, _ = QFileDialog.getOpenFileName(self, "Choose a base image", str(self.output_dir()),
+                                            "Images (*.png *.jpg *.jpeg *.webp *.bmp)")
+        if fn:
+            try:
+                self.set_base(Path(fn).read_bytes(), Path(fn).name)
+            except OSError as e:
+                self.win.error("Couldn't open image", str(e))
+
+    def clear_base(self):
+        self.base = None
+        self.refresh_base_ui()
+
+    def base_payload(self, w, h) -> dict | None:
+        """The base image as NovelAI wants it: an RGB PNG at exactly w×h (cover-fit + centre crop)."""
+        if not self.base:
+            return None
+        img = QImage()
+        img.loadFromData(self.base["data"])
+        img = img.convertToFormat(QImage.Format_RGB888)
+        if (img.width(), img.height()) != (w, h):
+            img = img.scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            img = img.copy((img.width() - w) // 2, (img.height() - h) // 2, w, h)
+        buf = QBuffer()
+        buf.open(QIODevice.WriteOnly)
+        img.save(buf, "PNG")
+        return {"image": base64.b64encode(bytes(buf.data())).decode("ascii"),
+                "strength": self.strength.value(), "noise": self.noise.value()}
+
+    def image_menu(self, widget, pos):
+        """Right-click menu for the viewer and thumbnails."""
+        if widget is not self.view:
+            item = widget.itemAt(pos)
+            if item is None:
+                return
+            widget.setCurrentItem(item)
+        if not self.current_bytes:
+            return
+        m = QMenu(self)
+        m.addAction("Use as base image (img2img)", self.use_current_as_base)
+        m.addAction("Reuse seed", self.reuse_seed)
+        m.addSeparator()
+        self.fill_image_menu(m)
+        m.addSeparator()
+        m.addAction("Copy", self.copy_image)
+        m.addAction("Save as…", self.save_as)
+        m.exec(widget.mapToGlobal(pos))
+
+    def fill_image_menu(self, m: QMenu):
+        if m is self.more_menu:
+            m.clear()
+        if not self.current_bytes:
+            return
+        m.addAction("Send to Stitch", self.send_to_stitch)
+        batch = self.batches.get(getattr(self, "current_batch_id", None))
+        if batch and len(batch["images"]) > 1:
+            m.addAction(f"Send whole batch to Stitch ({len(batch['images'])})", self.send_batch_to_stitch)
+        m.addAction("Upload to DeviantArt…", self.upload_da)
+
+    def send_to_stitch(self):
+        if self.current_bytes:
+            self.win.stitch_tab.add_image(self.current_bytes, f"seed {self.current_seed}")
+            self.win.flash(f"Added to Stitch — {self.win.stitch_tab.list.count()} image(s) there (F4).")
+
+    def send_batch_to_stitch(self):
+        batch = self.batches.get(getattr(self, "current_batch_id", None))
+        if not batch:
+            return
+        for im in batch["images"]:
+            self.win.stitch_tab.add_image(im["data"], f"seed {im['seed']}")
+        self.win.flash(f"Added {len(batch['images'])} images to Stitch (F4).")
+
+    def upload_da(self):
+        if not self.current_bytes:
+            return
+        tags = [t.strip() for t in self.prompt.toPlainText().replace("\n", ",").split(",")]
+        tags = [t.replace(" ", "_") for t in tags if t and "::" not in t][:8] + ["novelai", "aiart"]
+        DeviantArtUploadDialog(self.win, self.current_bytes, f"novelai_{self.current_seed}.png",
+                               suggested_tags=", ".join(tags)).exec()
+
+    # ---- cost
+    def effective_settings(self):
+        """Width, height and steps actually sent (after the Opus free-limit caps)."""
+        w, h = self.width_.value() // 64 * 64, self.height_.value() // 64 * 64
+        steps = self.steps.value()
+        if self.opus_free.isChecked():
+            if w * h > OPUS_FREE_PIXELS:
+                f = (OPUS_FREE_PIXELS / (w * h)) ** 0.5
+                w, h = max(64, int(w * f) // 64 * 64), max(64, int(h * f) // 64 * 64)
+            steps = min(steps, OPUS_FREE_STEPS)
+        return w, h, steps
+
+    def update_cost(self, *_):
+        if self.worker and self.worker.isRunning():
+            return
+        w, h, steps = self.effective_settings()
+        est = estimate_anlas(self.model.currentData(), w, h, steps, self.count.value(),
+                             self.win.account_data,
+                             self.strength.value() if self.base else None)
+        self._estimate = est
+        self.gen_btn.setText(f"Generate  ·  {est['label']}")
+        self.gen_btn.setToolTip(est["detail"])
+        balance = self.win.account_data.get("anlas") if self.win.account_data else None
+        short = balance is not None and est["total"] > balance
+        if bool(self.gen_btn.property("short")) != short:
+            self.gen_btn.setProperty("short", short)
+            self.gen_btn.style().unpolish(self.gen_btn)
+            self.gen_btn.style().polish(self.gen_btn)
+        if short:
+            self.gen_btn.setToolTip(est["detail"] + f"\n\nYou have {balance:,} Anlas — not enough for this.")
+
+    # ---- generation
+    def generate(self):
+        if self.worker and self.worker.isRunning():
+            return
+        token = self.win.require_token()
+        if not token:
+            return
+        prompt = self.prompt.toPlainText().strip()
+        if not prompt:
+            self.win.flash("Write a prompt first.")
+            return
+        model = self.model.currentData()
+        sampler = self.sampler.currentData()
+        if sampler == "ddim_v3" and is_v4_plus(model):
+            sampler = "k_euler_ancestral"
+            self.win.flash("DDIM only works with V3 models — using Euler Ancestral.")
+        if self.quality.isChecked() and self.quality_tags.text().strip():
+            prompt = f"{prompt}, {self.quality_tags.text().strip()}"
+        w, h, steps = self.effective_settings()
+        base_seed = int(self.seed.text()) if self.seed.text() else None
+        if base_seed is not None and base_seed > 4294967295:
+            base_seed %= 4294967296
+        chars = [{"prompt": r.prompt.text().strip(), "uc": r.uc.text().strip()} for r in self.characters]
+        base = self.base_payload(w, h)
+        payloads = []
+        for i in range(self.count.value()):
+            seed = (base_seed + i) % 4294967296 if base_seed is not None else random.randint(0, 4294967295)
+            payloads.append(build_image_payload(
+                model, prompt, self.negative.toPlainText().strip(), w, h, steps,
+                round(self.scale.value(), 2), round(self.rescale.value(), 2), sampler,
+                self.schedule.currentText(), seed, self.variety.isChecked(),
+                chars if is_v4_plus(model) else [], base=base))
+        self.update_cost()
+        self.store_settings()
+        self.win.cfg.save()
+        self.worker = ImageWorker(token, payloads, live=self.live.isChecked())
+        self.worker.image.connect(self.on_image)
+        self.worker.preview.connect(self.on_preview)
+        self.worker.progress.connect(self.win.status)
+        self.worker.failed.connect(self.on_failed)
+        self.worker.finished.connect(self.on_finished)
+        self.gen_btn.setEnabled(False)
+        self.gen_btn.setText("Generating…")
+        self.stop_btn.setEnabled(True)
+        self._dims = (w, h)
+        self._batch = {"id": len(self.batches) + 1, "images": [], "item": None, "selected": 0,
+                       "size": len(payloads),
+                       "meta": f"{self.model.currentText()} · {w}×{h} · {steps} steps" + (
+                           f" · img2img (strength {base['strength']:.2f}, noise {base['noise']:.2f})"
+                           if base else ""),
+                       "estimate": self._estimate["label"]}
+        self._anlas_before = (self.win.account_data or {}).get("anlas")
+        self.step_bar.setRange(0, steps)
+        self.step_bar.setValue(0)
+        self.step_bar.setFormat("Waiting for NovelAI…")
+        self.step_bar.setVisible(self.live.isChecked())
+        self.worker.start()
+
+    def stop(self):
+        if self.worker:
+            self.worker.cancelled = True
+            self.win.status("Stopping…" if self.live.isChecked() else "Stopping after the current image…")
+
+    def on_preview(self, data: bytes, step: int, total: int, idx: int):
+        pix = QPixmap()
+        if not pix.loadFromData(data):
+            return
+        self.view.set_image(pix, self._dims)
+        self._enable_view_buttons(True)
+        self.step_bar.setRange(0, max(total, 1))
+        self.step_bar.setValue(min(step, total))
+        label = f"Step {step} / {total}"
+        if self._batch["size"] > 1:
+            label = f"Image {idx + 1} of {self._batch['size']} · {label}"
+        self.step_bar.setFormat(label)
+        self.info.setText("Generating…")
+
+    def on_image(self, data: bytes, seed: int, idx: int):
+        n = self._batch["size"]
+        if self.step_bar.isVisible():
+            self.step_bar.setValue(self.step_bar.maximum())
+            self.step_bar.setFormat(f"Done{f' · image {idx + 1} of {n}' if n > 1 else ''}")
+        path = self.save_auto(data, seed)
+        batch = self._batch
+        batch["images"].append({"data": data, "seed": seed, "path": str(path) if path else ""})
+        batch["selected"] = len(batch["images"]) - 1
+        pix = QPixmap()
+        pix.loadFromData(data)
+        if batch["item"] is None:
+            item = QListWidgetItem(badge_icon(pix, len(batch["images"]), 84), "")
+            self.batches[batch["id"]] = batch
+            item.setData(Qt.UserRole, batch["id"])
+            batch["item"] = item
+            batch["thumb"] = pix.scaled(84, 84, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            self.history.insertItem(0, item)
+        else:
+            batch["item"].setIcon(badge_icon(batch["thumb"], len(batch["images"]), 84))
+        self._update_batch_tooltip(batch)
+        if self.history.currentItem() is not None and \
+                self.history.currentItem().data(Qt.UserRole) == batch["id"]:
+            self.show_batch(batch["item"])
+        else:
+            self.history.setCurrentItem(batch["item"])   # triggers show_batch
+        self.win.refresh_account(quiet=True)
+
+    def _update_batch_tooltip(self, batch):
+        seeds = [im["seed"] for im in batch["images"]]
+        n = len(seeds)
+        head = f"Batch of {n}" if n > 1 else "Single image"
+        batch["item"].setToolTip(f"{head} · {batch['meta']}\nSeeds: {', '.join(map(str, seeds))}")
+
+    def show_batch(self, item, _prev=None):
+        if not item:
+            return
+        batch = self.batches.get(item.data(Qt.UserRole))
+        if not batch:
+            return
+        images = batch["images"]
+        self.batch_strip.blockSignals(True)
+        self.batch_strip.clear()
+        for i, im in enumerate(images):
+            pix = QPixmap()
+            pix.loadFromData(im["data"])
+            it = QListWidgetItem(QIcon(pix.scaled(60, 60, Qt.KeepAspectRatio, Qt.SmoothTransformation)), "")
+            it.setData(Qt.UserRole, (batch["id"], i))
+            it.setToolTip(f"Image {i + 1} · seed {im['seed']}")
+            self.batch_strip.addItem(it)
+        self.batch_strip.blockSignals(False)
+        multi = len(images) > 1
+        self.batch_box.setVisible(multi)
+        if multi:
+            planned = batch["size"]
+            done = f"{len(images)} of {planned}" if len(images) < planned else f"{len(images)}"
+            self.batch_label.setText(f"Batch · {done} images · {batch['meta']}")
+        sel = min(batch.get("selected", 0), len(images) - 1)
+        if images:
+            self._quiet = True                   # programmatic: no static burst
+            self.batch_strip.setCurrentRow(sel)
+            self.show_batch_image(self.batch_strip.item(sel))
+            self._quiet = False
+
+    def show_batch_image(self, item, _prev=None):
+        if not item:
+            return
+        bid, i = item.data(Qt.UserRole)
+        batch = self.batches.get(bid)
+        if not batch or i >= len(batch["images"]):
+            return
+        user_switch = (not getattr(self, "_quiet", False) and _prev is not None
+                       and batch.get("selected") != i)
+        batch["selected"] = i
+        if user_switch and self.cfg.get("crt_static", True):
+            self.view.play_static()
+        im = batch["images"][i]
+        pix = QPixmap()
+        pix.loadFromData(im["data"])
+        self.view.set_image(pix)
+        self._enable_view_buttons(True)
+        self.current_bytes, self.current_seed = im["data"], im["seed"]
+        pos = f"Image {i + 1} of {len(batch['images'])} · " if len(batch["images"]) > 1 else ""
+        cost = batch.get("cost_text", "")
+        self.info.setText(f"{pos}Seed {im['seed']} · {batch['meta']}"
+                          + (f" · {cost}" if cost else "")
+                          + (f"\nSaved to {im['path']}" if im["path"] else ""))
+        self.save_btn.setEnabled(True)
+        self.copy_btn.setEnabled(True)
+        self.base_btn.setEnabled(True)
+        self.more_btn.setEnabled(True)
+        self.current_batch_id = bid
+        self.current_info = {"seed": im["seed"], "meta": batch["meta"]}
+
+    def _enable_view_buttons(self, on):
+        for b in (self.fit_btn, self.one_btn, self.zoom_in_btn, self.zoom_out_btn):
+            b.setEnabled(on)
+
+    def on_zoom_changed(self, z):
+        self.zoom_label.setText(f"{z * 100:.0f}%" if self.view.has_image else "")
+        self.fit_btn.setDown(False)
+
+    def on_failed(self, msg):
+        self.win.error("Image generation failed", msg)
+
+    def on_finished(self):
+        self.gen_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+        self.step_bar.hide()
+        batch = self._batch
+        # If we stopped mid-preview, put the last finished image back.
+        cur = self.history.currentItem()
+        if cur:
+            self.show_batch(cur)
+        elif batch and not batch["images"]:
+            self.view.clear_image()
+            self._enable_view_buttons(False)
+            self.zoom_label.setText("")
+        self.update_cost()
+        self.win.status("Ready.")
+        # Report what the batch actually cost, from the balance before and after.
+        before = self._anlas_before
+        if batch and batch["images"] and before is not None:
+            def done(info, batch=batch, before=before):
+                used = before - info["anlas"]
+                batch["cost_text"] = ("no Anlas used" if used <= 0 else f"used {used:,} Anlas")
+                self.win.flash(f"Finished — {batch['cost_text']} (estimate was {batch['estimate']}).")
+                cur = self.history.currentItem()
+                if cur is not None and cur.data(Qt.UserRole) == batch["id"]:
+                    self.show_batch_image(self.batch_strip.currentItem() or
+                                          self._single_item(batch))
+            self.win.refresh_account(quiet=True, then=done)
+
+    def _single_item(self, batch):
+        it = QListWidgetItem()
+        it.setData(Qt.UserRole, (batch["id"], batch.get("selected", 0)))
+        return it
+
+    # ---- output
+    def output_dir(self) -> Path:
+        d = self.cfg.get("output_dir")
+        if not d:
+            pics = QStandardPaths.writableLocation(QStandardPaths.PicturesLocation) or str(Path.home() / "Pictures")
+            d = str(Path(pics) / "NovelAI")
+        return Path(d)
+
+    def save_auto(self, data: bytes, seed: int):
+        if not self.cfg.get("autosave", True):
+            return None
+        try:
+            d = self.output_dir()
+            d.mkdir(parents=True, exist_ok=True)
+            ext = image_ext(data)
+            path = d / f"{time.strftime('%Y%m%d-%H%M%S')}_{seed}.{ext}"
+            n = 1
+            while path.exists():
+                path = d / f"{time.strftime('%Y%m%d-%H%M%S')}_{seed}_{n}.{ext}"
+                n += 1
+            path.write_bytes(data)
+            return path
+        except OSError as e:
+            self.win.flash(f"Couldn't auto-save image: {e}")
+            return None
+
+    def save_as(self):
+        if not self.current_bytes:
+            return
+        fn, _ = QFileDialog.getSaveFileName(self, "Save image", str(self.output_dir() / f"novelai_{self.current_seed}.png"),
+                                            "PNG image (*.png)")
+        if fn:
+            Path(fn).write_bytes(self.current_bytes)
+            self.win.flash(f"Saved {fn}")
+
+    def copy_image(self):
+        if self.current_bytes:
+            pix = QPixmap()
+            pix.loadFromData(self.current_bytes)
+            QGuiApplication.clipboard().setPixmap(pix)
+            self.win.flash("Image copied to clipboard.")
+
+    def open_folder(self):
+        d = self.output_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(d)))
+
+
+# ----------------------------------------------------------------------------
+# Text settings shared by Story and Chat
+# ----------------------------------------------------------------------------
+
+class TextSettings(QGroupBox):
+    def __init__(self, title, cfg_key, cfg, defaults):
+        super().__init__(title)
+        self.cfg_key, self.cfg = cfg_key, cfg
+        s = {**defaults, **cfg.get(cfg_key, {})}
+        lay = QFormLayout(self)
+        self.max_tokens = QSpinBox()
+        self.max_tokens.setRange(1, 2048)
+        self.max_tokens.setValue(s["max_tokens"])
+        self.temperature = QDoubleSpinBox()
+        self.temperature.setRange(0, 2)
+        self.temperature.setSingleStep(0.05)
+        self.temperature.setValue(s["temperature"])
+        self.top_p = QDoubleSpinBox()
+        self.top_p.setRange(0, 1)
+        self.top_p.setSingleStep(0.01)
+        self.top_p.setValue(s["top_p"])
+        self.top_k = QSpinBox()
+        self.top_k.setRange(0, 500)
+        self.top_k.setSpecialValueText("off")
+        self.top_k.setValue(s["top_k"])
+        self.min_p = QDoubleSpinBox()
+        self.min_p.setRange(0, 1)
+        self.min_p.setDecimals(3)
+        self.min_p.setSingleStep(0.01)
+        self.min_p.setValue(s["min_p"])
+        self.freq = QDoubleSpinBox()
+        self.freq.setRange(-2, 2)
+        self.freq.setSingleStep(0.05)
+        self.freq.setValue(s["frequency_penalty"])
+        self.pres = QDoubleSpinBox()
+        self.pres.setRange(-2, 2)
+        self.pres.setSingleStep(0.05)
+        self.pres.setValue(s["presence_penalty"])
+        lay.addRow("Max tokens", self.max_tokens)
+        lay.addRow("Temperature", self.temperature)
+        lay.addRow("Top-p", self.top_p)
+        lay.addRow("Top-k", self.top_k)
+        lay.addRow("Min-p", self.min_p)
+        lay.addRow("Frequency penalty", self.freq)
+        lay.addRow("Presence penalty", self.pres)
+
+    def values(self) -> dict:
+        v = {
+            "max_tokens": self.max_tokens.value(),
+            "temperature": round(self.temperature.value(), 3),
+            "top_p": round(self.top_p.value(), 3),
+            "min_p": round(self.min_p.value(), 3),
+            "frequency_penalty": round(self.freq.value(), 3),
+            "presence_penalty": round(self.pres.value(), 3),
+        }
+        if self.top_k.value() > 0:
+            v["top_k"] = self.top_k.value()
+        return v
+
+    def store(self):
+        v = self.values()
+        v.setdefault("top_k", 0)
+        self.cfg.set(self.cfg_key, v)
+
+
+def model_combo(cfg, key) -> QComboBox:
+    cb = QComboBox()
+    cb.setEditable(True)
+    cb.setToolTip("Text model. Click Refresh to load the list from NovelAI; you can also type an id.")
+    for m in cfg.get("text_models", FALLBACK_TEXT_MODELS):
+        cb.addItem(m)
+    saved = cfg.get(key)
+    if saved:
+        cb.setCurrentText(saved)
+    return cb
+
+
+# ----------------------------------------------------------------------------
+# Story tab
+# ----------------------------------------------------------------------------
+
+class StoryTab(QWidget):
+    def __init__(self, win: "MainWindow"):
+        super().__init__()
+        self.win, self.cfg = win, win.cfg
+        self.worker: StreamWorker | None = None
+        self.gen_start: int | None = None
+        self.gen_len = 0
+        self.file_path: str | None = self.cfg.get("story_file")
+
+        split = QSplitter(Qt.Horizontal, self)
+        QHBoxLayout(self).addWidget(split)
+
+        # editor
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        frow = QHBoxLayout()
+        for text, slot in (("New", self.new_story), ("Open…", self.open_story), ("Save", self.save_story),
+                           ("Save as…", self.save_story_as)):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            frow.addWidget(b)
+        frow.addStretch(1)
+        self.words = QLabel("")
+        self.words.setObjectName("dim")
+        frow.addWidget(self.words)
+        ll.addLayout(frow)
+        self.editor = QPlainTextEdit()
+        self.editor.setPlaceholderText("Start writing your story here. Press Send (Ctrl+Enter) and the AI will continue it.")
+        self.editor.setObjectName("storyEditor")
+        self.editor.textChanged.connect(self.update_count)
+        ll.addWidget(self.editor, 1)
+        brow = QHBoxLayout()
+        self.send_btn = QPushButton("Send")
+        self.send_btn.setMinimumHeight(36)
+        self.send_btn.setObjectName("generate")
+        self.send_btn.clicked.connect(self.send)
+        self.retry_btn = QPushButton("Retry")
+        self.retry_btn.setToolTip("Remove the last AI continuation and generate a new one")
+        self.retry_btn.clicked.connect(self.retry)
+        self.undo_btn = QPushButton("Undo")
+        self.undo_btn.setToolTip("Remove the last AI continuation")
+        self.undo_btn.clicked.connect(self.undo_last)
+        self.stop_btn = QPushButton("Stop")
+        self.stop_btn.clicked.connect(self.stop)
+        self.stop_btn.setEnabled(False)
+        brow.addWidget(self.send_btn, 3)
+        brow.addWidget(self.retry_btn)
+        brow.addWidget(self.undo_btn)
+        brow.addWidget(self.stop_btn)
+        ll.addLayout(brow)
+        split.addWidget(left)
+
+        # side panel
+        side = QWidget()
+        sl = QVBoxLayout(side)
+        mrow = QHBoxLayout()
+        self.model = model_combo(self.cfg, "story_model")
+        refresh = QToolButton()
+        refresh.setText("⟳")
+        refresh.setToolTip("Refresh model list from NovelAI")
+        refresh.clicked.connect(self.win.refresh_text_models)
+        mrow.addWidget(self.model, 1)
+        mrow.addWidget(refresh)
+        sl.addWidget(labelled("Model"))
+        sl.addLayout(mrow)
+        sl.addWidget(labelled("Memory"))
+        self.memory = QPlainTextEdit()
+        self.memory.setPlaceholderText("Always sent at the top: setting, characters, style notes…")
+        self.memory.setMaximumHeight(130)
+        sl.addWidget(self.memory)
+        sl.addWidget(labelled("Author's note"))
+        self.note = QPlainTextEdit()
+        self.note.setPlaceholderText("Inserted just before the latest text, e.g. 'Style: gothic, slow-burn.'")
+        self.note.setMaximumHeight(80)
+        sl.addWidget(self.note)
+        sl.addWidget(labelled("Stop sequences"))
+        self.stops = QLineEdit()
+        self.stops.setPlaceholderText(r"comma separated, \n for newline (e.g. \n\n)")
+        sl.addWidget(self.stops)
+        self.settings = TextSettings("Generation", "story_settings", self.cfg, {
+            "max_tokens": 150, "temperature": 1.0, "top_p": 0.95, "top_k": 0, "min_p": 0.05,
+            "frequency_penalty": 0.0, "presence_penalty": 0.0})
+        sl.addWidget(self.settings)
+        sl.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(side)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setMinimumWidth(300)
+        split.addWidget(scroll)
+        split.setStretchFactor(0, 1)
+        split.setSizes([850, 330])
+
+        QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.send,
+                  context=Qt.WidgetWithChildrenShortcut)
+        QShortcut(QKeySequence("Ctrl+S"), self, activated=self.save_story,
+                  context=Qt.WidgetWithChildrenShortcut)
+
+        st = self.cfg.get("story", {})
+        self.editor.setPlainText(st.get("text", ""))
+        self.memory.setPlainText(st.get("memory", ""))
+        self.note.setPlainText(st.get("note", ""))
+        self.stops.setText(st.get("stops", ""))
+        self.editor.moveCursor(QTextCursor.End)
+        self.update_buttons()
+
+    def store_settings(self):
+        self.cfg.set("story", {"text": self.editor.toPlainText(), "memory": self.memory.toPlainText(),
+                               "note": self.note.toPlainText(), "stops": self.stops.text()})
+        self.cfg.set("story_model", self.model.currentText())
+        self.cfg.set("story_file", self.file_path)
+        self.settings.store()
+
+    def update_count(self):
+        t = self.editor.toPlainText()
+        self.words.setText(f"{len(t.split())} words")
+
+    def update_buttons(self):
+        busy = bool(self.worker and self.worker.isRunning())
+        self.send_btn.setEnabled(not busy)
+        self.stop_btn.setEnabled(busy)
+        has_gen = self.gen_start is not None and self.gen_len > 0
+        self.retry_btn.setEnabled(not busy and has_gen)
+        self.undo_btn.setEnabled(not busy and has_gen)
+
+    def build_prompt(self) -> str:
+        story = self.editor.toPlainText()
+        note = self.note.toPlainText().strip()
+        if note:
+            lines = story.split("\n")
+            insert_at = max(0, len(lines) - 3)
+            lines.insert(insert_at, f"[ Author's note: {note} ]")
+            story = "\n".join(lines)
+        memory = self.memory.toPlainText().strip()
+        return f"{memory}\n\n{story}" if memory else story
+
+    def stop_list(self):
+        raw = self.stops.text().strip()
+        if not raw:
+            return []
+        return [s.replace("\\n", "\n").replace("\\t", "\t") for s in raw.split(",") if s.strip()][:4]
+
+    def send(self):
+        if self.worker and self.worker.isRunning():
+            return
+        token = self.win.require_token()
+        if not token:
+            return
+        prompt = self.build_prompt()
+        if not prompt.strip():
+            self.win.flash("Write the start of a story first.")
+            return
+        body = {"model": self.model.currentText().strip(), "prompt": prompt, "stream": True,
+                **self.settings.values()}
+        stops = self.stop_list()
+        if stops:
+            body["stop"] = stops
+        self.store_settings()
+        self.win.cfg.save()
+        cur = self.editor.textCursor()
+        cur.movePosition(QTextCursor.End)
+        self.gen_start = cur.position()
+        self.gen_len = 0
+        self.worker = StreamWorker(token, f"{TEXT_BASE}/oa/v1/completions", body)
+        self.worker.chunk.connect(self.on_chunk)
+        self.worker.failed.connect(lambda m: self.win.error("Text generation failed", m))
+        self.worker.status.connect(self.win.status)
+        self.worker.finished.connect(self.on_finished)
+        self.win.status("Writing…")
+        self.worker.start()
+        self.update_buttons()
+
+    def on_chunk(self, text):
+        cur = QTextCursor(self.editor.document())
+        cur.movePosition(QTextCursor.End)
+        fmt = QTextCharFormat()
+        fmt.setForeground(self.win.ai_colour())
+        cur.insertText(text, fmt)
+        self.gen_len += len(text)
+        self.editor.ensureCursorVisible()
+
+    def on_finished(self):
+        # reset typing format so the user's own text isn't tinted
+        cur = self.editor.textCursor()
+        cur.movePosition(QTextCursor.End)
+        self.editor.setTextCursor(cur)
+        self.editor.setCurrentCharFormat(QTextCharFormat())
+        self.win.status("Ready.")
+        self.update_buttons()
+        self.store_settings()
+
+    def stop(self):
+        if self.worker:
+            self.worker.cancelled = True
+
+    def _remove_last(self) -> bool:
+        if self.gen_start is None or self.gen_len <= 0:
+            return False
+        doc_len = self.editor.document().characterCount() - 1
+        if self.gen_start + self.gen_len > doc_len:
+            self.gen_start, self.gen_len = None, 0
+            return False
+        cur = QTextCursor(self.editor.document())
+        cur.setPosition(self.gen_start)
+        cur.setPosition(self.gen_start + self.gen_len, QTextCursor.KeepAnchor)
+        cur.removeSelectedText()
+        self.gen_start, self.gen_len = None, 0
+        return True
+
+    def undo_last(self):
+        self._remove_last()
+        self.update_buttons()
+
+    def retry(self):
+        if self._remove_last():
+            self.send()
+
+    # files
+    def new_story(self):
+        if self.editor.toPlainText().strip() and QMessageBox.question(
+                self, "New story", "Clear the current story? (Save it first if you want to keep it.)") != QMessageBox.Yes:
+            return
+        self.editor.clear()
+        self.memory.clear()
+        self.note.clear()
+        self.file_path = None
+        self.gen_start, self.gen_len = None, 0
+        self.update_buttons()
+
+    def open_story(self):
+        fn, _ = QFileDialog.getOpenFileName(self, "Open story", str(Path.home()),
+                                            "Stories (*.txt *.md *.naistory.json);;All files (*)")
+        if not fn:
+            return
+        try:
+            raw = Path(fn).read_text("utf-8")
+        except OSError as e:
+            self.win.error("Couldn't open file", str(e))
+            return
+        if fn.endswith(".json"):
+            try:
+                obj = json.loads(raw)
+                self.editor.setPlainText(obj.get("text", ""))
+                self.memory.setPlainText(obj.get("memory", ""))
+                self.note.setPlainText(obj.get("note", ""))
+            except ValueError:
+                self.editor.setPlainText(raw)
+        else:
+            self.editor.setPlainText(raw)
+        self.file_path = fn
+        self.gen_start, self.gen_len = None, 0
+        self.update_buttons()
+
+    def save_story(self):
+        if not self.file_path:
+            return self.save_story_as()
+        self._write(self.file_path)
+
+    def save_story_as(self):
+        fn, _ = QFileDialog.getSaveFileName(
+            self, "Save story", self.file_path or str(Path.home() / "story.txt"),
+            "Plain text (*.txt);;Story with memory & note (*.naistory.json)")
+        if fn:
+            self.file_path = fn
+            self._write(fn)
+
+    def _write(self, fn):
+        try:
+            if fn.endswith(".json"):
+                Path(fn).write_text(json.dumps({"text": self.editor.toPlainText(),
+                                                "memory": self.memory.toPlainText(),
+                                                "note": self.note.toPlainText()}, indent=2), "utf-8")
+            else:
+                Path(fn).write_text(self.editor.toPlainText(), "utf-8")
+            self.win.flash(f"Saved {fn}")
+        except OSError as e:
+            self.win.error("Couldn't save", str(e))
+
+
+# ----------------------------------------------------------------------------
+# Chat tab
+# ----------------------------------------------------------------------------
+
+class ChatTab(QWidget):
+    def __init__(self, win: "MainWindow"):
+        super().__init__()
+        self.win, self.cfg = win, win.cfg
+        self.worker: StreamWorker | None = None
+        self.messages: list[dict] = list(self.cfg.get("chat_messages", []))
+        self._render_timer = QTimer(self, singleShot=True, interval=60, timeout=self.render)
+
+        split = QSplitter(Qt.Horizontal, self)
+        QHBoxLayout(self).addWidget(split)
+
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        self.view = QTextBrowser()
+        self.view.setOpenExternalLinks(True)
+        ll.addWidget(self.view, 1)
+        self.input = QPlainTextEdit()
+        self.input.setPlaceholderText("Message… (Ctrl+Enter to send)")
+        self.input.setMaximumHeight(110)
+        ll.addWidget(self.input)
+        brow = QHBoxLayout()
+        self.send_btn = QPushButton("Send")
+        self.send_btn.setMinimumHeight(34)
+        self.send_btn.setObjectName("generate")
+        self.send_btn.clicked.connect(self.send)
+        self.regen_btn = QPushButton("Regenerate")
+        self.regen_btn.clicked.connect(self.regenerate)
+        self.stop_btn = QPushButton("Stop")
+        self.stop_btn.clicked.connect(self.stop)
+        self.clear_btn = QPushButton("Clear chat")
+        self.clear_btn.clicked.connect(self.clear)
+        brow.addWidget(self.send_btn, 3)
+        brow.addWidget(self.regen_btn)
+        brow.addWidget(self.stop_btn)
+        brow.addWidget(self.clear_btn)
+        ll.addLayout(brow)
+        split.addWidget(left)
+
+        side = QWidget()
+        sl = QVBoxLayout(side)
+        mrow = QHBoxLayout()
+        self.model = model_combo(self.cfg, "chat_model")
+        refresh = QToolButton()
+        refresh.setText("⟳")
+        refresh.setToolTip("Refresh model list from NovelAI")
+        refresh.clicked.connect(self.win.refresh_text_models)
+        mrow.addWidget(self.model, 1)
+        mrow.addWidget(refresh)
+        sl.addWidget(labelled("Model"))
+        sl.addLayout(mrow)
+        sl.addWidget(labelled("System prompt"))
+        self.system = QPlainTextEdit()
+        self.system.setPlaceholderText("Optional: who the assistant should be, tone, rules…")
+        self.system.setMaximumHeight(150)
+        self.system.setPlainText(self.cfg.get("chat_system", ""))
+        sl.addWidget(self.system)
+        self.settings = TextSettings("Generation", "chat_settings", self.cfg, {
+            "max_tokens": 1024, "temperature": 0.8, "top_p": 0.95, "top_k": 0, "min_p": 0.0,
+            "frequency_penalty": 0.0, "presence_penalty": 0.0})
+        sl.addWidget(self.settings)
+        sl.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(side)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setMinimumWidth(300)
+        split.addWidget(scroll)
+        split.setStretchFactor(0, 1)
+        split.setSizes([850, 330])
+
+        QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.send,
+                  context=Qt.WidgetWithChildrenShortcut)
+        self.render()
+        self.update_buttons()
+
+    def store_settings(self):
+        self.cfg.set("chat_messages", self.messages[-200:])
+        self.cfg.set("chat_system", self.system.toPlainText())
+        self.cfg.set("chat_model", self.model.currentText())
+        self.settings.store()
+
+    def update_buttons(self):
+        busy = bool(self.worker and self.worker.isRunning())
+        self.send_btn.setEnabled(not busy)
+        self.stop_btn.setEnabled(busy)
+        self.regen_btn.setEnabled(not busy and bool(self.messages) and self.messages[-1]["role"] == "assistant")
+        self.clear_btn.setEnabled(not busy)
+
+    def render(self):
+        pal = self.palette()
+        mid = pal.color(QPalette.Mid).name()
+        ai = self.win.ai_colour().name()
+        parts = []
+        if not self.messages:
+            parts.append(f"<p style='color:{mid}'>Start a conversation below.</p>")
+        for m in self.messages:
+            who = "You" if m["role"] == "user" else "AI"
+            colour = ai if m["role"] == "assistant" else pal.color(QPalette.Text).name()
+            body = html.escape(m["content"]).replace("\n", "<br>") or "<i>…</i>"
+            parts.append(f"<p><b style='color:{colour}'>{who}</b><br>{body}</p>")
+        sb = self.view.verticalScrollBar()
+        at_bottom = sb.value() >= sb.maximum() - 30
+        self.view.setHtml("".join(parts))
+        if at_bottom:
+            sb.setValue(sb.maximum())
+
+    def send(self):
+        if self.worker and self.worker.isRunning():
+            return
+        text = self.input.toPlainText().strip()
+        if not text:
+            return
+        if not self.win.require_token():
+            return
+        self.messages.append({"role": "user", "content": text})
+        self.input.clear()
+        self._start()
+
+    def regenerate(self):
+        if self.messages and self.messages[-1]["role"] == "assistant":
+            self.messages.pop()
+            self._start()
+
+    def _start(self):
+        token = self.win.require_token()
+        if not token:
+            return
+        msgs = []
+        if self.system.toPlainText().strip():
+            msgs.append({"role": "system", "content": self.system.toPlainText().strip()})
+        msgs += [{"role": m["role"], "content": m["content"]} for m in self.messages]
+        body = {"model": self.model.currentText().strip(), "messages": msgs, "stream": True,
+                **self.settings.values()}
+        self.messages.append({"role": "assistant", "content": ""})
+        self.render()
+        self.store_settings()
+        self.win.cfg.save()
+        self.worker = StreamWorker(token, f"{TEXT_BASE}/oa/v1/chat/completions", body, chat=True)
+        self.worker.chunk.connect(self.on_chunk)
+        self.worker.status.connect(self.win.status)
+        self.worker.failed.connect(lambda m: self.win.error("Chat failed", m))
+        self.worker.finished.connect(self.on_finished)
+        self.win.status("Waiting for reply…")
+        self.worker.start()
+        self.update_buttons()
+
+    def on_chunk(self, text):
+        self.messages[-1]["content"] += text
+        if not self._render_timer.isActive():
+            self._render_timer.start()
+
+    def on_finished(self):
+        if self.messages and self.messages[-1]["role"] == "assistant" and not self.messages[-1]["content"]:
+            self.messages.pop()
+        self.render()
+        self.win.status("Ready.")
+        self.update_buttons()
+        self.store_settings()
+
+    def stop(self):
+        if self.worker:
+            self.worker.cancelled = True
+
+    def clear(self):
+        self.messages.clear()
+        self.render()
+        self.update_buttons()
+
+
+# ----------------------------------------------------------------------------
+# Settings dialog
+# ----------------------------------------------------------------------------
+
+def stitch_images(images: list[QImage], vertical: bool, align: str, gap: int,
+                  background: QColor | None, match: bool) -> QImage:
+    """Joins images edge to edge. With match=False every source pixel is copied 1:1
+    (no resampling); smaller images are aligned and the leftover space is filled with
+    the background. With match=True larger images are scaled DOWN to the smallest
+    width (vertical) / height (horizontal) so the edges line up."""
+    imgs = []
+    for im in images:
+        im = im.convertToFormat(QImage.Format_ARGB32)
+        imgs.append(im)
+    if match and imgs:
+        if vertical:
+            target = min(i.width() for i in imgs)
+            imgs = [i if i.width() == target else
+                    i.scaledToWidth(target, Qt.SmoothTransformation) for i in imgs]
+        else:
+            target = min(i.height() for i in imgs)
+            imgs = [i if i.height() == target else
+                    i.scaledToHeight(target, Qt.SmoothTransformation) for i in imgs]
+    if vertical:
+        W = max(i.width() for i in imgs)
+        H = sum(i.height() for i in imgs) + gap * (len(imgs) - 1)
+    else:
+        W = sum(i.width() for i in imgs) + gap * (len(imgs) - 1)
+        H = max(i.height() for i in imgs)
+    out = QImage(W, H, QImage.Format_ARGB32)
+    if out.isNull():
+        raise MemoryError("The stitched image is too large to create.")
+    out.fill(background if background is not None else QColor(0, 0, 0, 0))
+    p = QPainter(out)
+    p.setCompositionMode(QPainter.CompositionMode_Source)   # exact copy, no blending
+    pos = 0
+    for im in imgs:
+        if vertical:
+            off = {"start": 0, "center": (W - im.width()) // 2, "end": W - im.width()}[align]
+            p.drawImage(off, pos, im)
+            pos += im.height() + gap
+        else:
+            off = {"start": 0, "center": (H - im.height()) // 2, "end": H - im.height()}[align]
+            p.drawImage(pos, off, im)
+            pos += im.width() + gap
+    p.end()
+    return out
+
+
+def stitched_png(img: QImage, opaque: bool) -> bytes:
+    """Lossless PNG; drops the alpha channel when the result is fully opaque."""
+    if opaque:
+        img = img.convertToFormat(QImage.Format_RGB888)
+    buf = QBuffer()
+    buf.open(QIODevice.WriteOnly)
+    img.save(buf, "PNG")          # PNG is always lossless
+    return bytes(buf.data())
+
+
+class StitchTab(QWidget):
+    MAX_DIM = 32767
+
+    def __init__(self, win: "MainWindow"):
+        super().__init__()
+        self.win, self.cfg = win, win.cfg
+        self.result: QImage | None = None
+        self._bg_custom = QColor(self.cfg.get("stitch_bg_custom", "#000000"))
+        self.setAcceptDrops(True)
+
+        split = QSplitter(Qt.Horizontal, self)
+        QHBoxLayout(self).addWidget(split)
+
+        # ---- left: image list + options
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.addWidget(labelled("Images to stitch"))
+        self.list = QListWidget()
+        self.list.setIconSize(QSize(56, 56))
+        self.list.setDragDropMode(QListWidget.InternalMove)
+        self.list.setDefaultDropAction(Qt.MoveAction)
+        self.list.setSelectionMode(QListWidget.ExtendedSelection)
+        self.list.model().rowsMoved.connect(lambda *_: self.schedule())
+        self.list.setToolTip("Drag to reorder. Send images here from the Images tab "
+                             "(right-click → Send to Stitch), add files, or drop files on this tab.")
+        ll.addWidget(self.list, 1)
+        self.empty_hint = QLabel("Right-click any image on the Images tab → “Send to Stitch”, "
+                                 "or add files / drop them here.")
+        self.empty_hint.setObjectName("dim")
+        self.empty_hint.setWordWrap(True)
+        ll.addWidget(self.empty_hint)
+        r1 = QHBoxLayout()
+        for text, slot in (("Add files…", self.add_files), ("▲", lambda: self.move(-1)),
+                           ("▼", lambda: self.move(1)), ("Remove", self.remove_selected),
+                           ("Clear", self.clear)):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            if text in ("▲", "▼"):
+                b.setToolTip("Move selected up" if text == "▲" else "Move selected down")
+                b.setFixedWidth(44)
+            r1.addWidget(b)
+        ll.addLayout(r1)
+
+        opts = QGroupBox("Layout")
+        of = QFormLayout(opts)
+        self.direction = QComboBox()
+        self.direction.addItem("Vertical  ↓  (stacked top to bottom)", True)
+        self.direction.addItem("Horizontal  →  (side by side)", False)
+        self.align = QComboBox()
+        self.match = QCheckBox("Match sizes (scales larger images down)")
+        self.match.setToolTip("Off = every pixel copied exactly (lossless); different-sized images "
+                              "are aligned and padded.\nOn = larger images are shrunk so edges line up.")
+        self.gap = QSpinBox()
+        self.gap.setRange(0, 400)
+        self.gap.setSuffix(" px")
+        self.bg = QComboBox()
+        for name, key in (("Transparent", "transparent"), ("Black", "black"), ("White", "white"),
+                          ("Custom colour…", "custom")):
+            self.bg.addItem(name, key)
+        of.addRow("Direction", self.direction)
+        of.addRow("Align", self.align)
+        of.addRow("Gap", self.gap)
+        of.addRow("Background", self.bg)
+        of.addRow("", self.match)
+        ll.addWidget(opts)
+        split.addWidget(left)
+
+        # ---- right: preview + export
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        self.view = ZoomView()
+        rl.addWidget(self.view, 1)
+        self.info = QLabel("")
+        self.info.setObjectName("dim")
+        rl.addWidget(self.info)
+        er = QHBoxLayout()
+        fit = QPushButton("Fit")
+        fit.clicked.connect(self.view.fit)
+        one = QPushButton("100%")
+        one.clicked.connect(self.view.actual_size)
+        self.export_btn = QPushButton("Export PNG…")
+        self.export_btn.setObjectName("generate")
+        self.export_btn.clicked.connect(self.export)
+        self.copy_btn = QPushButton("Copy")
+        self.copy_btn.clicked.connect(self.copy)
+        self.da_btn = QPushButton("Upload to DeviantArt…")
+        self.da_btn.clicked.connect(self.upload_da)
+        for w in (fit, one):
+            er.addWidget(w)
+        er.addStretch(1)
+        er.addWidget(self.copy_btn)
+        er.addWidget(self.da_btn)
+        er.addWidget(self.export_btn)
+        rl.addLayout(er)
+        split.addWidget(right)
+        split.setStretchFactor(1, 1)
+        split.setSizes([380, 850])
+
+        self._timer = QTimer(self, singleShot=True, interval=120, timeout=self.rebuild)
+        st = self.cfg.get("stitch", {})
+        self.direction.setCurrentIndex(0 if st.get("vertical", True) else 1)
+        self._fill_align()
+        self.align.setCurrentIndex(max(0, self.align.findData(st.get("align", "center"))))
+        self.gap.setValue(st.get("gap", 0))
+        self.bg.setCurrentIndex(max(0, self.bg.findData(st.get("bg", "transparent"))))
+        self.match.setChecked(st.get("match", False))
+        self.direction.currentIndexChanged.connect(lambda _: (self._fill_align(), self.schedule()))
+        for sig in (self.align.currentIndexChanged, self.gap.valueChanged, self.match.toggled):
+            sig.connect(lambda *_: self.schedule())
+        self.bg.activated.connect(self.on_bg)
+        self.rebuild()
+
+    def _fill_align(self):
+        vertical = self.direction.currentData()
+        cur = self.align.currentData() or "center"
+        self.align.blockSignals(True)
+        self.align.clear()
+        names = (("Left", "start"), ("Centre", "center"), ("Right", "end")) if vertical else \
+                (("Top", "start"), ("Middle", "center"), ("Bottom", "end"))
+        for n, k in names:
+            self.align.addItem(n, k)
+        self.align.setCurrentIndex(max(0, self.align.findData(cur)))
+        self.align.blockSignals(False)
+
+    def store_settings(self):
+        self.cfg.set("stitch", {"vertical": self.direction.currentData(), "align": self.align.currentData(),
+                                "gap": self.gap.value(), "bg": self.bg.currentData(),
+                                "match": self.match.isChecked()})
+        self.cfg.set("stitch_bg_custom", self._bg_custom.name())
+
+    # ---- items
+    def add_image(self, data: bytes, name: str):
+        img = QImage()
+        if not img.loadFromData(data):
+            self.win.flash(f"Skipped {name}: not an image.")
+            return False
+        it = QListWidgetItem(QIcon(QPixmap.fromImage(img.scaled(56, 56, Qt.KeepAspectRatio,
+                                                                 Qt.SmoothTransformation))),
+                             f"{name}\n{img.width()}×{img.height()}")
+        it.setData(Qt.UserRole, data)
+        self.list.addItem(it)
+        self.schedule()
+        return True
+
+    def add_files(self):
+        files, _ = QFileDialog.getOpenFileNames(self, "Add images", str(self.win.image_tab.output_dir()),
+                                                "Images (*.png *.jpg *.jpeg *.webp *.bmp)")
+        for fn in files:
+            try:
+                self.add_image(Path(fn).read_bytes(), Path(fn).name)
+            except OSError as e:
+                self.win.flash(f"Couldn't read {fn}: {e}")
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        for url in e.mimeData().urls():
+            if url.isLocalFile():
+                try:
+                    self.add_image(Path(url.toLocalFile()).read_bytes(), Path(url.toLocalFile()).name)
+                except OSError:
+                    pass
+
+    def move(self, delta):
+        rows = sorted({self.list.row(i) for i in self.list.selectedItems()})
+        n = self.list.count()
+        if not rows or (delta < 0 and rows[0] == 0) or (delta > 0 and rows[-1] == n - 1):
+            return
+        if delta > 0:
+            rows.reverse()
+        moved = []
+        for r in rows:
+            it = self.list.takeItem(r)
+            self.list.insertItem(r + delta, it)
+            moved.append(it)
+        self.list.clearSelection()
+        for it in moved:
+            it.setSelected(True)
+        self.schedule()
+
+    def remove_selected(self):
+        for it in self.list.selectedItems():
+            self.list.takeItem(self.list.row(it))
+        self.schedule()
+
+    def clear(self):
+        self.list.clear()
+        self.schedule()
+
+    def on_bg(self, _i):
+        if self.bg.currentData() == "custom":
+            c = QColorDialog.getColor(self._bg_custom, self, "Background colour")
+            if c.isValid():
+                self._bg_custom = c
+        self.schedule()
+
+    def background(self) -> QColor | None:
+        key = self.bg.currentData()
+        return {"transparent": None, "black": QColor(0, 0, 0), "white": QColor(255, 255, 255),
+                "custom": self._bg_custom}[key]
+
+    # ---- build
+    def schedule(self):
+        self._timer.start()
+
+    def rebuild(self):
+        n = self.list.count()
+        self.empty_hint.setVisible(n == 0)
+        for b in (self.export_btn, self.copy_btn, self.da_btn):
+            b.setEnabled(n > 0)
+        if n == 0:
+            self.result = None
+            self.view.clear_image()
+            self.info.setText("")
+            return
+        imgs = []
+        for i in range(n):
+            im = QImage()
+            im.loadFromData(self.list.item(i).data(Qt.UserRole))
+            imgs.append(im)
+        vertical = self.direction.currentData()
+        gap = self.gap.value()
+        if vertical:
+            W, H = max(i.width() for i in imgs), sum(i.height() for i in imgs) + gap * (n - 1)
+        else:
+            W, H = sum(i.width() for i in imgs) + gap * (n - 1), max(i.height() for i in imgs)
+        if not self.match.isChecked() and (W > self.MAX_DIM or H > self.MAX_DIM or W * H * 4 >= 2 ** 31):
+            self.result = None
+            self.view.clear_image()
+            self.info.setText(f"Too big: {W}×{H} px. The limit is {self.MAX_DIM:,} px per side — "
+                              "remove some images or split into two exports.")
+            for b in (self.export_btn, self.copy_btn, self.da_btn):
+                b.setEnabled(False)
+            return
+        try:
+            self.result = stitch_images(imgs, vertical, self.align.currentData() or "center", gap,
+                                        self.background(), self.match.isChecked())
+        except MemoryError as e:
+            self.result = None
+            self.info.setText(str(e))
+            return
+        self.view.set_image(QPixmap.fromImage(self.result))
+        self.view.fit()
+        lossless = "pixels copied 1:1 (lossless)" if not self.match.isChecked() else \
+            "larger images scaled down to match"
+        self.info.setText(f"{self.result.width()}×{self.result.height()} px · {n} image"
+                          f"{'s' if n != 1 else ''} · {lossless} · exports as PNG")
+        self.store_settings()
+
+    # ---- output
+    def png_bytes(self) -> bytes | None:
+        if self.result is None:
+            return None
+        return stitched_png(self.result, opaque=self.background() is not None)
+
+    def export(self):
+        data = self.png_bytes()
+        if not data:
+            return
+        default = self.win.image_tab.output_dir() / f"stitched_{time.strftime('%Y%m%d-%H%M%S')}.png"
+        fn, _ = QFileDialog.getSaveFileName(self, "Export stitched image", str(default), "PNG image (*.png)")
+        if not fn:
+            return
+        if not fn.lower().endswith(".png"):
+            fn += ".png"
+        try:
+            Path(fn).parent.mkdir(parents=True, exist_ok=True)
+            Path(fn).write_bytes(data)
+            self.win.flash(f"Exported {Path(fn).name} ({self.result.width()}×{self.result.height()}, "
+                           f"{len(data) / 1e6:.1f} MB)")
+        except OSError as e:
+            self.win.error("Couldn't export", str(e))
+
+    def copy(self):
+        if self.result is not None:
+            QGuiApplication.clipboard().setImage(self.result)
+            self.win.flash("Stitched image copied to clipboard.")
+
+    def upload_da(self):
+        data = self.png_bytes()
+        if data:
+            DeviantArtUploadDialog(self.win, data, "stitched.png", suggested_tags="novelai, aiart").exec()
+
+
+class OAuthCallbackWorker(QThread):
+    """Listens on localhost for DeviantArt's redirect after you approve the app in your browser."""
+    got = Signal(str)      # authorisation code
+    failed = Signal(str)
+
+    PAGE = ("<html><body style='background:#020904;color:#5dff8f;font-family:monospace;"
+            "padding:40px;font-size:18px'><h2>{title}</h2><p>{msg}</p></body></html>")
+
+    def __init__(self, port: int, state: str, timeout=300):
+        super().__init__()
+        self.port, self.state, self.timeout = port, state, timeout
+        self.cancelled = False
+
+    def run(self):
+        import http.server
+        import queue
+        import socket
+        import threading
+        results: "queue.Queue[tuple[str, str]]" = queue.Queue()
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                u = urllib.parse.urlparse(self.path)
+                if u.path != "/callback":
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                q = urllib.parse.parse_qs(u.query)
+                if q.get("state", [""])[0] != outer.state:
+                    title, msg, res = "Link failed", "Security check failed (state mismatch). Try again.", ("err", "state mismatch")
+                elif "error" in q:
+                    desc = q.get("error_description", q["error"])[0]
+                    title, msg, res = "Link cancelled", html.escape(desc), ("err", desc)
+                else:
+                    title, msg, res = ("DeviantArt linked", f"You can close this tab and go back to {APP_NAME}.",
+                                       ("ok", q.get("code", [""])[0]))
+                page = outer.PAGE.format(title=title, msg=msg).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(page)))
+                self.end_headers()
+                self.wfile.write(page)
+                results.put(res)
+
+        servers = []
+        for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+            try:
+                cls = type("S", (http.server.HTTPServer,), {"address_family": family})
+                srv = cls((host, self.port), Handler)
+                srv.timeout = 0.5
+                servers.append(srv)
+            except OSError:
+                pass
+        if not servers:
+            self.failed.emit(f"Couldn't listen on port {self.port} — is something else using it? "
+                             "Pick another port in Settings (and update your DeviantArt app's redirect URI).")
+            return
+        stop = threading.Event()
+
+        def serve(srv):
+            while not stop.is_set():
+                srv.handle_request()
+        threads = [threading.Thread(target=serve, args=(srv,), daemon=True) for srv in servers]
+        for t in threads:
+            t.start()
+        deadline = time.time() + self.timeout
+        try:
+            while time.time() < deadline and not self.cancelled:
+                try:
+                    kind, val = results.get(timeout=0.25)
+                except queue.Empty:
+                    continue
+                (self.got if kind == "ok" else self.failed).emit(val)
+                return
+            if not self.cancelled:
+                self.failed.emit("Timed out waiting for DeviantArt. Try linking again.")
+        finally:
+            stop.set()
+            for t in threads:
+                t.join(1)
+            for srv in servers:
+                srv.server_close()
+
+
+class DeviantArtLinker(QObject):
+    """Runs the whole link flow: browser → approve → localhost callback → token exchange."""
+    done = Signal(str)     # username
+    failed = Signal(str)
+
+    def __init__(self, account: DeviantArtAccount, parent=None):
+        super().__init__(parent)
+        self.account = account
+        self._workers = []
+
+    def start(self):
+        d = self.account.data
+        client_id = (d.get("client_id") or "").strip()
+        if not client_id:
+            self.failed.emit("Paste your DeviantArt app's client_id first.")
+            return
+        port = int(d.get("port", DA_DEFAULT_PORT))
+        self.verifier, challenge = pkce_pair()
+        self.state = b64url(os.urandom(16))
+        self.listener = OAuthCallbackWorker(port, self.state)
+        self.listener.got.connect(self._exchange)
+        self.listener.failed.connect(self.failed)
+        self.listener.start()
+        QDesktopServices.openUrl(QUrl(da_authorize_url(client_id, port, challenge, self.state)))
+
+    def cancel(self):
+        if getattr(self, "listener", None):
+            self.listener.cancelled = True
+
+    def _exchange(self, code):
+        d = self.account.data
+
+        def work():
+            tok = da_exchange_code(d["client_id"].strip(), d.get("client_secret", "").strip(), code,
+                                   self.verifier, int(d.get("port", DA_DEFAULT_PORT)))
+            name = ""
+            try:
+                name = da_whoami(tok["access_token"])
+            except ApiError:
+                pass
+            return tok, name
+        w = CallWorker(work)
+        w.result.connect(self._stored)
+        w.failed.connect(self.failed)
+        self._workers.append(w)
+        w.start()
+
+    def _stored(self, res):
+        tok, name = res
+        self.account.store_tokens(tok)
+        self.account.update(username=name)
+        self.done.emit(name)
+
+
+class DeviantArtUploadDialog(QDialog):
+    def __init__(self, win: "MainWindow", png: bytes, filename: str, suggested_title="", suggested_tags=""):
+        super().__init__(win)
+        self.win, self.png, self.filename = win, png, filename
+        self.account = DeviantArtAccount(win.cfg)
+        self.setWindowTitle("Upload to DeviantArt")
+        self.setMinimumWidth(680)
+        lay = QVBoxLayout(self)
+        top = QHBoxLayout()
+        thumb = QLabel()
+        pix = QPixmap()
+        pix.loadFromData(png)
+        thumb.setPixmap(pix.scaled(150, 150, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        thumb.setFixedSize(156, 156)
+        thumb.setAlignment(Qt.AlignCenter)
+        top.addWidget(thumb)
+        info = QVBoxLayout()
+        self.acct = QLabel()
+        self.acct.setWordWrap(True)
+        info.addWidget(self.acct)
+        mb = len(png) / 1e6
+        size = QLabel(f"{pix.width()}×{pix.height()} px · "
+                      + (f"{mb:.1f} MB" if mb >= 0.1 else f"{len(png) / 1e3:.0f} KB") + " PNG (lossless)")
+        size.setObjectName("dim")
+        info.addWidget(size)
+        info.addStretch(1)
+        top.addLayout(info, 1)
+        lay.addLayout(top)
+
+        form = QFormLayout()
+        self.title = QLineEdit(suggested_title)
+        self.title.setMaxLength(50)
+        self.title.setPlaceholderText("Title (required, up to 50 characters)")
+        self.desc = QPlainTextEdit()
+        self.desc.setPlaceholderText("Description (optional)")
+        self.desc.setMaximumHeight(90)
+        self.tags = QLineEdit(suggested_tags)
+        self.tags.setPlaceholderText("tags, separated, by commas (letters, numbers, underscores)")
+        self.mode = QComboBox()
+        self.mode.addItem("Publish to my gallery", True)
+        self.mode.addItem("Save to Sta.sh only (private draft)", False)
+        self.mature = QComboBox()
+        self.mature.addItem("Not mature", None)
+        self.mature.addItem("Mature — moderate", "moderate")
+        self.mature.addItem("Mature — strict", "strict")
+        self.classes = {}
+        crow = QHBoxLayout()
+        for c in ("nudity", "sexual", "gore", "language", "ideology"):
+            cb = QCheckBox(c)
+            self.classes[c] = cb
+            crow.addWidget(cb)
+        crow.addStretch(1)
+        self.class_box = QWidget()
+        self.class_box.setLayout(crow)
+        self.ai = QCheckBox("Created with AI (always on)")
+        self.ai.setToolTip("DeviantArt asks for AI-generated art to be labelled, so this is always sent.")
+        self.ai.setChecked(True)
+        self.ai.setEnabled(False)
+        self.noai = QCheckBox("NoAI — don't allow third-party AI datasets to use this")
+        self.noai.setChecked(win.cfg.get("da_noai", True))
+        self.comments = QCheckBox("Allow comments")
+        self.comments.setChecked(True)
+        self.agree = QCheckBox("I agree to DeviantArt's Submission Policy and Terms of Service")
+        form.addRow("Title", self.title)
+        form.addRow("Description", self.desc)
+        form.addRow("Tags", self.tags)
+        form.addRow("Where", self.mode)
+        form.addRow("Mature", self.mature)
+        form.addRow("", self.class_box)
+        for cb in (self.ai, self.noai, self.comments, self.agree):
+            form.addRow("", cb)
+        lay.addLayout(form)
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        self.status.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self.status.setOpenExternalLinks(True)
+        lay.addWidget(self.status)
+        bb = QHBoxLayout()
+        self.link_btn = QPushButton("Link account…")
+        self.link_btn.clicked.connect(self.open_settings)
+        bb.addWidget(self.link_btn)
+        bb.addStretch(1)
+        self.close_btn = QPushButton("Close")
+        self.close_btn.clicked.connect(self.reject)
+        self.go = QPushButton("Upload")
+        self.go.setObjectName("generate")
+        self.go.clicked.connect(self.upload)
+        bb.addWidget(self.close_btn)
+        bb.addWidget(self.go)
+        lay.addLayout(bb)
+        for sig in (self.title.textChanged, self.mode.currentIndexChanged, self.mature.currentIndexChanged,
+                    self.agree.toggled):
+            sig.connect(self.validate)
+        self.refresh_account()
+        self.validate()
+        self._w = None
+
+    def refresh_account(self):
+        d = self.account.data
+        if self.account.linked:
+            name = d.get("username") or "your account"
+            self.acct.setText(f"Uploading as <b>{html.escape(name)}</b> on DeviantArt.")
+            self.link_btn.setText("Account…")
+        else:
+            self.acct.setText("DeviantArt isn't linked yet. Click <b>Link account…</b> to set it up "
+                              "(one-time, takes about two minutes).")
+            self.link_btn.setText("Link account…")
+        self.validate()
+
+    def open_settings(self):
+        self.win.open_settings(focus_deviantart=True)
+        self.refresh_account()
+
+    def validate(self, *_):
+        publish = self.mode.currentData()
+        self.class_box.setEnabled(self.mature.currentData() is not None)
+        self.agree.setEnabled(publish)
+        self.comments.setEnabled(publish)
+        ok = (self.account.linked and bool(self.title.text().strip())
+              and (not publish or self.agree.isChecked()))
+        self.go.setEnabled(ok and not (self._w if hasattr(self, "_w") else None))
+        self.go.setText("Publish" if publish else "Upload to Sta.sh")
+
+    def upload(self):
+        meta = {"title": self.title.text().strip(), "description": self.desc.toPlainText().strip(),
+                "tags": clean_da_tags(self.tags.text()), "publish": self.mode.currentData(),
+                "mature": self.mature.currentData(),
+                "mature_classes": [k for k, cb in self.classes.items() if cb.isChecked()],
+                "noai": self.noai.isChecked(), "allow_comments": self.comments.isChecked(),
+                "agree": self.agree.isChecked()}
+        self.win.cfg.set("da_noai", self.noai.isChecked())
+        self.go.setEnabled(False)
+        self.status.setText("Uploading…")
+        self._w = CallWorker(da_upload, self.account, self.png, self.filename, meta)
+        self._w.result.connect(self.on_done)
+        self._w.failed.connect(self.on_fail)
+        self._w.start()
+
+    def on_done(self, res):
+        self._w = None
+        url = html.escape(res["url"])
+        what = "Published" if res["published"] else "Saved to Sta.sh"
+        self.status.setText(f"✅ {what}: <a href='{url}'>{url}</a>")
+        self.win.flash(f"{what} on DeviantArt.")
+        self.go.setEnabled(False)
+        self.close_btn.setText("Done")
+
+    def on_fail(self, msg):
+        self._w = None
+        self.status.setText(f"❌ {html.escape(msg)}")
+        self.validate()
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, win: "MainWindow", focus_deviantart=False):
+        super().__init__(win)
+        self.win = win
+        self.setWindowTitle("Settings")
+        self.setMinimumWidth(700)
+        outer = QVBoxLayout(self)
+        self.pages = QTabWidget()
+        outer.addWidget(self.pages)
+        general = QWidget()
+        lay = QVBoxLayout(general)
+        self.pages.addTab(general, "General")
+        intro = QLabel(
+            "Paste your <b>persistent API token</b> from NovelAI: open novelai.net → "
+            "User Settings → Account → <i>Get Persistent API Token</i>. It starts with <code>pst-</code>.<br>"
+            "It's stored only on this computer, in a file only you can read.")
+        intro.setWordWrap(True)
+        intro.setTextFormat(Qt.RichText)
+        lay.addWidget(intro)
+        form = QFormLayout()
+        trow = QHBoxLayout()
+        self.token = QLineEdit(win.cfg.get("token", ""))
+        self.token.setEchoMode(QLineEdit.Password)
+        self.token.setPlaceholderText("pst-…")
+        show = QToolButton()
+        show.setText("👁")
+        show.setCheckable(True)
+        show.toggled.connect(lambda on: self.token.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password))
+        test = QPushButton("Test")
+        test.clicked.connect(self.test)
+        trow.addWidget(self.token, 1)
+        trow.addWidget(show)
+        trow.addWidget(test)
+        form.addRow("API token", trow)
+        orow = QHBoxLayout()
+        self.outdir = QLineEdit(str(win.image_tab.output_dir()))
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self.browse)
+        orow.addWidget(self.outdir, 1)
+        orow.addWidget(browse)
+        form.addRow("Image folder", orow)
+        self.autosave = QCheckBox("Automatically save every generated image")
+        self.autosave.setChecked(win.cfg.get("autosave", True))
+        form.addRow("", self.autosave)
+        self.theme = QComboBox()
+        for key, th in THEMES.items():
+            self.theme.addItem(th["name"], key)
+        self.theme.setCurrentIndex(max(0, self.theme.findData(T["key"])))
+        form.addRow("Theme", self.theme)
+        cfg = win.cfg
+        self.scan = QCheckBox("CRT scanlines (retro themes)")
+        self.scan.setChecked(cfg.get("scanlines", True))
+        self.scan_img = QCheckBox("…including over the image viewer")
+        self.scan_img.setChecked(cfg.get("scanlines_on_images", False))
+        self.boot = QCheckBox("Boot-up screen on launch (retro themes)")
+        self.boot.setChecked(cfg.get("boot_anim", True))
+        self.static = QCheckBox("CRT static when switching images in a batch")
+        self.static.setChecked(cfg.get("crt_static", True))
+        self.tags = QCheckBox("Suggest tags while typing prompts")
+        self.tags.setChecked(cfg.get("tag_suggest", True))
+        for cb in (self.scan, self.scan_img, self.boot, self.static, self.tags):
+            form.addRow("", cb)
+        self.upd_dl = QCheckBox(f"On start, look in Downloads for a newer {BIN_NAME} file")
+        self.upd_dl.setChecked(cfg.get("update_downloads", True))
+        form.addRow("Updates", self.upd_dl)
+        self.gh_repo = QLineEdit(cfg.get("github_repo", ""))
+        self.gh_repo.setPlaceholderText("optional: owner/repo with releases")
+        self.gh_repo.setToolTip("If set, the app checks that repo's latest GitHub Release for a "
+                                f"'{BIN_NAME}' file on start and offers to install it.")
+        form.addRow("GitHub releases", self.gh_repo)
+        self.gh_token = QLineEdit(cfg.get("github_token", ""))
+        self.gh_token.setEchoMode(QLineEdit.Password)
+        self.gh_token.setPlaceholderText("only for a private repo: read-only token (github_pat_…)")
+        self.gh_token.setToolTip("GitHub → Settings → Developer settings → Fine-grained tokens → Generate.\n"
+                                 "Repository access: only this repo. Permissions: Contents → Read-only.")
+        form.addRow("GitHub token", self.gh_token)
+        lay.addLayout(form)
+
+        # DeviantArt
+        self.da_account = DeviantArtAccount(cfg)
+        self.da_box = QGroupBox("DeviantArt")
+        dl = QVBoxLayout(self.da_box)
+        steps = QLabel(
+            "One-time setup: open <a href='https://www.deviantart.com/developers/apps'>deviantart.com/developers/apps</a>"
+            " → <b>Register your application</b>. Choose client type <b>Public</b> (no secret needed) and add "
+            "this exact <b>Redirect URI</b> to the whitelist, then paste the <b>client_id</b> below and "
+            "click Link account.")
+        steps.setWordWrap(True)
+        steps.setTextFormat(Qt.RichText)
+        steps.setOpenExternalLinks(True)
+        dl.addWidget(steps)
+        df = QFormLayout()
+        rrow = QHBoxLayout()
+        self.da_port = QSpinBox()
+        self.da_port.setRange(1024, 65535)
+        self.da_port.setValue(int(self.da_account.data.get("port", DA_DEFAULT_PORT)))
+        self.da_redirect = QLineEdit(da_redirect_uri(self.da_port.value()))
+        self.da_redirect.setReadOnly(True)
+        copy = QToolButton()
+        copy.setText("Copy")
+        copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.da_redirect.text()))
+        self.da_port.valueChanged.connect(lambda v: self.da_redirect.setText(da_redirect_uri(v)))
+        rrow.addWidget(self.da_redirect, 1)
+        rrow.addWidget(copy)
+        rrow.addWidget(QLabel("port"))
+        rrow.addWidget(self.da_port)
+        df.addRow("Redirect URI", rrow)
+        self.da_client = QLineEdit(self.da_account.data.get("client_id", ""))
+        self.da_client.setPlaceholderText("client_id from your DeviantArt app")
+        df.addRow("client_id", self.da_client)
+        self.da_secret = QLineEdit(self.da_account.data.get("client_secret", ""))
+        self.da_secret.setEchoMode(QLineEdit.Password)
+        self.da_secret.setPlaceholderText("leave empty for Public apps")
+        df.addRow("client_secret", self.da_secret)
+        dl.addLayout(df)
+        lrow = QHBoxLayout()
+        self.da_status = QLabel()
+        self.da_status.setWordWrap(True)
+        self.da_link = QPushButton("Link account")
+        self.da_link.clicked.connect(self.link_da)
+        self.da_unlink = QPushButton("Unlink")
+        self.da_unlink.clicked.connect(self.unlink_da)
+        lrow.addWidget(self.da_status, 1)
+        lrow.addWidget(self.da_unlink)
+        lrow.addWidget(self.da_link)
+        dl.addLayout(lrow)
+        da_page = QWidget()
+        dpl = QVBoxLayout(da_page)
+        dpl.addWidget(self.da_box)
+        dpl.addStretch(1)
+        self.pages.addTab(da_page, "DeviantArt")
+        if focus_deviantart:
+            self.pages.setCurrentIndex(1)
+        self._linker = None
+        self.refresh_da()
+
+        self.result = QLabel("")
+        self.result.setWordWrap(True)
+        lay.addWidget(self.result)
+        lay.addStretch(1)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        outer.addWidget(bb)
+        self._w = None
+
+    def _save_da_fields(self):
+        self.da_account.update(client_id=self.da_client.text().strip(),
+                               client_secret=self.da_secret.text().strip(),
+                               port=self.da_port.value())
+
+    def refresh_da(self):
+        d = self.da_account.data
+        if self.da_account.linked:
+            self.da_status.setText(f"✅ Linked as <b>{html.escape(d.get('username') or 'your account')}</b>")
+        else:
+            self.da_status.setText("Not linked.")
+        self.da_unlink.setEnabled(self.da_account.linked)
+
+    def link_da(self):
+        self._save_da_fields()
+        self.da_status.setText(f"Your browser should open — approve the app there, then come back to {APP_NAME}. "
+                               "Waiting…")
+        self.da_link.setEnabled(False)
+        self._linker = DeviantArtLinker(self.da_account, self)
+        self._linker.done.connect(lambda name: (self.refresh_da(), self.da_link.setEnabled(True)))
+        self._linker.failed.connect(lambda m: (self.da_status.setText(f"❌ {html.escape(m)}"),
+                                               self.da_link.setEnabled(True)))
+        self._linker.start()
+
+    def unlink_da(self):
+        self.da_account.unlink()
+        self.refresh_da()
+
+    def reject(self):
+        if self._linker:
+            self._linker.cancel()
+        super().reject()
+
+    def browse(self):
+        d = QFileDialog.getExistingDirectory(self, "Choose image folder", self.outdir.text())
+        if d:
+            self.outdir.setText(d)
+
+    def test(self):
+        tok = self.token.text().strip()
+        if not tok:
+            self.result.setText("Paste a token first.")
+            return
+        self.result.setText("Checking…")
+        self._w = CallWorker(account_info, tok)
+        self._w.result.connect(lambda info: self.result.setText(
+            f"✅ Token works. Tier: {TIERS.get(info['tier'], info['tier'])}"
+            f"{'' if info['active'] else ' (inactive)'} · Anlas: {info['anlas']:,}"))
+        self._w.failed.connect(lambda m: self.result.setText(f"❌ {m}"))
+        self._w.start()
+
+    def accept(self):
+        cfg = self.win.cfg
+        cfg.set("token", self.token.text().strip())
+        cfg.set("output_dir", self.outdir.text().strip())
+        cfg.set("autosave", self.autosave.isChecked())
+        self._save_da_fields()
+        if self._linker:
+            self._linker.cancel()
+        cfg.set("theme", self.theme.currentData())
+        cfg.set("scanlines", self.scan.isChecked())
+        cfg.set("scanlines_on_images", self.scan_img.isChecked())
+        cfg.set("boot_anim", self.boot.isChecked())
+        cfg.set("crt_static", self.static.isChecked())
+        cfg.set("tag_suggest", self.tags.isChecked())
+        cfg.set("update_downloads", self.upd_dl.isChecked())
+        cfg.set("github_repo", self.gh_repo.text().strip())
+        cfg.set("github_token", self.gh_token.text().strip())
+        cfg.save()
+        apply_theme(QApplication.instance(), self.theme.currentData())
+        self.win.on_theme_changed()
+        super().accept()
+
+
+# ----------------------------------------------------------------------------
+# Main window
+# ----------------------------------------------------------------------------
+
+class Updater(QObject):
+    """Finds and installs new versions: from ~/Downloads, from a file you pick, or from a
+    GitHub Releases page. Installing swaps the app file atomically, then restarts."""
+
+    def __init__(self, win: "MainWindow"):
+        super().__init__(win)
+        self.win, self.cfg = win, win.cfg
+        self._workers = []
+        self.busy = False
+
+    def _run(self, fn, *args, ok=None, err=None):
+        w = CallWorker(fn, *args)
+        if ok:
+            w.result.connect(ok)
+        w.failed.connect(err or (lambda m: None))
+        w.finished.connect(lambda w=w: self._workers.remove(w) if w in self._workers else None)
+        self._workers.append(w)
+        w.start()
+        return w
+
+    # ---- after an update
+    def whats_new(self, since: str | None):
+        items = [(v, notes) for v, notes in CHANGELOG
+                 if since is None or parse_version(v) > parse_version(since)]
+        if not items:
+            return
+        body = "".join(f"<p><b>v{html.escape(v)}</b><br>" + "<br>".join(f"• {html.escape(n)}" for n in notes)
+                       + "</p>" for v, notes in items[:6])
+        head = (f"<h3>Updated to v{VERSION} ✓</h3>" if since else f"<h3>{APP_NAME} v{VERSION}</h3>")
+        box = QMessageBox(self.win)
+        box.setWindowTitle("What's new")
+        box.setTextFormat(Qt.RichText)
+        box.setText(head + body)
+        box.exec()
+
+    def startup(self):
+        if is_frozen():
+            exe, legacy = current_exe(), legacy_installed_path()
+            if legacy.exists() and legacy.resolve() == exe:
+                # An old NovelAI Desktop updater just installed us into its folder.
+                # Move to Gerät's own place, swap the menu entry, and restart from there.
+                try:
+                    target = install_binary(exe)
+                    remove_legacy_install()     # safe: Linux keeps our running file alive
+                except OSError as e:
+                    return self.win.error("Couldn't finish moving to Gerät", str(e))
+                self.win.flash("Moving into Gerät's new home — restarting…")
+                QTimer.singleShot(400, lambda: restart_into(target))
+                return
+        last = self.cfg.get("last_version")
+        self.cfg.set("last_version", VERSION)
+        self.cfg.save()
+        if last and parse_version(VERSION) > parse_version(last):
+            self.win.flash(f"Updated to v{VERSION}.")
+            self.whats_new(since=last)
+        if not is_frozen():
+            return
+        exe, inst = current_exe(), installed_path()
+        if not (inst.exists() and inst.resolve() == exe):
+            self._offer_self_install(exe, inst)
+            return
+        if legacy_installed_path().parent.exists() or \
+                (_data_home() / "applications" / f"{LEGACY_ID}.desktop").exists():
+            remove_legacy_install()
+        self.check(manual=False)
+
+    # ---- running a copy that isn't the installed one (e.g. straight from Downloads)
+    def _offer_self_install(self, exe: Path, inst: Path):
+        def decide(inst_ver):
+            if inst_ver and parse_version(inst_ver) >= parse_version(VERSION):
+                if parse_version(inst_ver) > parse_version(VERSION):
+                    self.win.flash(f"Heads-up: the installed copy is newer (v{inst_ver}) than this one (v{VERSION}).")
+                return
+            what = (f"replace v{inst_ver}" if inst_ver else
+                    "replace NovelAI Desktop" if legacy_installed_path().exists() else "add it to your app menu")
+            if self._ask("Install this version?",
+                         f"You're running {APP_NAME} <b>v{VERSION}</b> from<br><code>{html.escape(str(exe))}</code>"
+                         f"<br><br>Install it ({what})?", "Install && restart"):
+                self._install_and_restart(exe)
+        if inst.exists():
+            self._run(probe_version, inst, ok=decide, err=lambda m: decide(None))
+        else:
+            decide(None)
+
+    # ---- checking
+    def check(self, manual=False):
+        if self.busy:
+            return
+        if not is_frozen():
+            if manual:
+                QMessageBox.information(self.win, "Updates",
+                                        f"Updates work in the packaged app ({BIN_NAME}). You're running the "
+                                        "Python source — just replace novelai_desktop.py.")
+            return
+        self.busy = True
+        repo = (self.cfg.get("github_repo") or "").strip()
+        gh_token = (self.cfg.get("github_token") or "").strip()
+        use_downloads = self.cfg.get("update_downloads", True) or manual
+
+        def work():
+            found = find_download_updates(self.cfg) if use_downloads else []
+            gh, gh_err = None, None
+            if repo:
+                try:
+                    gh = github_latest(repo, gh_token)
+                except ApiError as e:
+                    gh_err = str(e)
+            return found, gh, gh_err
+
+        def done(res):
+            self.cfg.save()
+            try:
+                self._after_check(res, manual, repo)
+            finally:
+                if not getattr(self, "_downloading", False):
+                    self.busy = False
+
+        def fail(msg):
+            self.busy = False
+            if manual:
+                self.win.error("Update check failed", msg)
+        self._run(work, ok=done, err=fail)
+
+    def _after_check(self, res, manual, repo):
+        if True:
+            found, gh, gh_err = res
+            ignored = set(self.cfg.get("ignored_updates", []))
+            found = [f for f in found if manual or f[1] not in ignored]
+            gh_newer = gh if gh and parse_version(gh["version"]) > parse_version(VERSION) else None
+            best_dl = found[0] if found else None
+            if gh_newer and (not best_dl or parse_version(gh_newer["version"]) >= parse_version(best_dl[0])):
+                return self._offer_github(gh_newer)
+            if best_dl:
+                return self._offer_download(*best_dl)
+            if manual:
+                extra = f"<br><br>GitHub check: {html.escape(gh_err)}" if gh_err else ""
+                where = f"your Downloads folder ({html.escape(str(downloads_dir()))})"
+                if repo:
+                    where += f" and github.com/{html.escape(repo)}"
+                QMessageBox.information(self.win, "Updates",
+                                        f"You're up to date — <b>v{VERSION}</b>.<br><br>Looked in {where}.{extra}")
+
+    def _ask(self, title, html_text, yes_label, ignore=False):
+        box = QMessageBox(self.win)
+        box.setWindowTitle(title)
+        box.setTextFormat(Qt.RichText)
+        box.setText(html_text)
+        yes = box.addButton(yes_label.replace("&&", "&&"), QMessageBox.AcceptRole)
+        box.addButton("Not now", QMessageBox.RejectRole)
+        ign = box.addButton("Ignore this file", QMessageBox.DestructiveRole) if ignore else None
+        box.setDefaultButton(yes)
+        box.exec()
+        clicked = box.clickedButton()
+        if ign is not None and clicked is ign:
+            return "ignore"
+        return clicked is yes
+
+    def _offer_download(self, ver, path):
+        ans = self._ask("Update found",
+                        f"<b>{APP_NAME} v{html.escape(ver)}</b> is in your Downloads:<br>"
+                        f"<code>{html.escape(path)}</code><br><br>You have v{VERSION}. Install it and restart?",
+                        "Install && restart", ignore=True)
+        if ans == "ignore":
+            self.cfg.set("ignored_updates", list(set(self.cfg.get("ignored_updates", [])) | {path}))
+            self.cfg.save()
+        elif ans:
+            self._install_and_restart(Path(path))
+
+    def _offer_github(self, rel):
+        notes = html.escape(rel["notes"][:600]).replace("\n", "<br>")
+        if not self._ask("Update available",
+                         f"<b>{APP_NAME} v{html.escape(rel['version'])}</b> is available "
+                         f"(you have v{VERSION}).<br><br>{notes}", "Download, install && restart"):
+            return
+        self._downloading = True
+        dlg = QProgressDialog("Downloading update…", "Cancel", 0, 100, self.win)
+        dlg.setWindowTitle("Updating")
+        dlg.setMinimumDuration(0)
+        dlg.setValue(0)
+        dest = installed_path().with_name(BIN_NAME + ".download")
+        bridge = ProgressBridge()
+        bridge.progress.connect(lambda d, t: dlg.setValue(int(d * 100 / t)) if t else dlg.setLabelText(
+            f"Downloading update… {d / 1e6:.0f} MB"))
+
+        token = (self.cfg.get("github_token") or "").strip()
+
+        def work():
+            sha = None
+            if rel.get("sha256_url"):
+                sha = fetch_text(rel["sha256_url"], token).split()[0]
+            download_file(rel["url"], dest, lambda d, t: bridge.progress.emit(d, t), sha, token)
+            ver = probe_version(dest)
+            if not ver or parse_version(ver) <= parse_version(VERSION):
+                raise ApiError(f"The downloaded file reports version {ver or 'unknown'} — not installing it.")
+            return dest
+
+        def ok(path):
+            dlg.close()
+            self._downloading = False
+            self.busy = False
+            self._install_and_restart(path, cleanup=True)
+
+        def fail(m):
+            dlg.close()
+            self._downloading = False
+            self.busy = False
+            self.win.error("Update failed", m)
+        self._run(work, ok=ok, err=fail)
+
+    def install_from_file(self):
+        if not is_frozen():
+            return self.check(manual=True)
+        fn, _ = QFileDialog.getOpenFileName(self.win, f"Choose a {BIN_NAME} file", str(downloads_dir()))
+        if not fn:
+            return
+        self.win.status("Checking that file…")
+
+        def ok(ver):
+            self.win.status("Ready.")
+            if not ver:
+                return self.win.error("Not an update", f"That file isn't a {APP_NAME} app.")
+            older = parse_version(ver) < parse_version(VERSION)
+            msg = (f"That file is <b>v{html.escape(ver)}</b>; you have v{VERSION}."
+                   + ("<br><br><b>It's older</b> — install it anyway (downgrade)?" if older else "<br><br>Install it and restart?"))
+            if self._ask("Install update", msg, "Install && restart"):
+                self._install_and_restart(Path(fn))
+        self._run(probe_version, Path(fn), ok=ok, err=lambda m: self.win.error("Update failed", m))
+
+    def _install_and_restart(self, src: Path, cleanup=False):
+        try:
+            # save everything first: the new version starts with your settings and prompts
+            for tab in (self.win.image_tab, self.win.story_tab, self.win.chat_tab, self.win.stitch_tab):
+                tab.store_settings()
+            self.cfg.save()
+            target = install_binary(src)
+            if cleanup and src != target:
+                src.unlink(missing_ok=True)
+            remove_legacy_install()
+        except OSError as e:
+            return self.win.error("Couldn't install the update", str(e))
+        self.win.flash("Installed — restarting…")
+        QTimer.singleShot(300, lambda: restart_into(target))
+
+
+class ProgressBridge(QObject):
+    progress = Signal(object, object)
+
+
+class BootScreen(QWidget):
+    """A short, skippable power-on sequence for the retro themes."""
+    LINES = [
+        "GERÄT  ROM BIOS  v{ver}",
+        "(C) 1987 GOOSEWORKS TERMINAL SYSTEMS",
+        "",
+        "MEMORY TEST .............. 640K OK",
+        "PHOSPHOR WARM-UP ......... OK",
+        "LINK  IMAGE.NOVELAI.NET .. READY",
+        "LINK  TEXT.NOVELAI.NET ... READY",
+        "LOADING GOOSE.SYS ........ OK",
+        "NOVELAI CLIENT ........... ONLINE",
+        "",
+        "READY.",
+    ]
+
+    def __init__(self, win, on_done):
+        super().__init__(win)
+        self.on_done = on_done
+        self.lines = [l.format(ver=VERSION) for l in self.LINES]
+        self.total = sum(len(l) for l in self.lines)
+        self.chars = 0
+        self.fade = 1.0
+        self.setGeometry(win.rect())
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.timer = QTimer(self, interval=12, timeout=self.tick)
+        self.timer.start()
+        self.show()
+        self.raise_()
+        win.scanlines.raise_()
+        self.setFocus()
+
+    def tick(self):
+        if self.chars < self.total:
+            self.chars += 6
+        else:
+            self.fade -= 0.08
+            if self.fade <= 0:
+                return self.finish()
+        self.update()
+
+    def finish(self):
+        self.timer.stop()
+        self.hide()
+        self.deleteLater()
+        self.on_done()
+
+    def mousePressEvent(self, _e):
+        self.finish()
+
+    def keyPressEvent(self, _e):
+        self.finish()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setOpacity(max(0.0, self.fade))
+        p.fillRect(self.rect(), qc("bg"))
+        f = QFont(RETRO_DISPLAY)
+        f.setPixelSize(26)
+        p.setFont(f)
+        p.setPen(qc("text"))
+        x, y, lh = 40, 60, 30
+        left = self.chars
+        for line in self.lines:
+            shown = line[:max(0, left)]
+            p.drawText(x, y, shown)
+            left -= len(line)
+            if left < 0:
+                p.fillRect(x + p.fontMetrics().horizontalAdvance(shown) + 2, y - 20, 12, 24, qc("text"))
+                break
+            y += lh
+        p.end()
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, cfg: Config):
+        super().__init__()
+        self.cfg = cfg
+        self.account_data: dict = {}
+        self._workers: list[QThread] = []
+        self.setWindowTitle(f"{APP_NAME} {VERSION}")
+        self.setWindowIcon(QIcon(make_icon_pixmap()))
+        self.resize(*cfg.get("window_size", [1280, 820]))
+
+        self.tabs = QTabWidget()
+        self.image_tab = ImageTab(self)
+        self.story_tab = StoryTab(self)
+        self.chat_tab = ChatTab(self)
+        self.stitch_tab = StitchTab(self)
+        self.tabs.addTab(self.image_tab, "")
+        self.tabs.addTab(self.story_tab, "")
+        self.tabs.addTab(self.chat_tab, "")
+        self.tabs.addTab(self.stitch_tab, "")
+        self.tabs.setCurrentIndex(cfg.get("tab", 0))
+        self.setCentralWidget(self.tabs)
+        self.tabs.currentChanged.connect(
+            lambda _i: [c.hide() for c in self.findChildren(TagCompleter)])
+        for i, key in enumerate(("F1", "F2", "F3", "F4")):
+            QShortcut(QKeySequence(key), self, activated=lambda i=i: self.tabs.setCurrentIndex(i))
+
+        # status bar: our own label (so the blinking cursor can sit right after the text)
+        self.status_prefix = QLabel("")
+        self.status_label = QLabel("")
+        self.status_cursor = TerminalCursor()
+        sb = self.statusBar()
+        sb.setSizeGripEnabled(True)
+        sb.addWidget(self.status_prefix)
+        sb.addWidget(self.status_label)
+        sb.addWidget(self.status_cursor, 1)
+        self.account = QLabel("")
+        sb.addPermanentWidget(self.account)
+        self.version_label = QLabel(f"v{VERSION}")
+        self.version_label.setObjectName("dim")
+        self.version_label.setToolTip("Help → What's new / Check for updates")
+        sb.addPermanentWidget(self.version_label)
+        self._status_text = ""
+        self._flash_timer = QTimer(self, singleShot=True, interval=5000,
+                                   timeout=lambda: self._show_status(self._status_text))
+
+        self.scanlines = ScanlineOverlay(self, exclude_fn=self._viewer_rect)
+        self.on_theme_changed()
+
+        menu = self.menuBar()
+        fm = menu.addMenu("&File")
+        a = QAction("&Settings…", self, shortcut=QKeySequence("Ctrl+,"), triggered=self.open_settings)
+        fm.addAction(a)
+        fm.addAction(QAction("&Refresh account info", self, triggered=lambda: self.refresh_account()))
+        fm.addSeparator()
+        fm.addAction(QAction("Add to &application menu", self, triggered=self.install_menu_entry))
+        fm.addSeparator()
+        fm.addAction(QAction("&Quit", self, shortcut=QKeySequence("Ctrl+Q"), triggered=self.close))
+        hm = menu.addMenu("&Help")
+        hm.addAction(QAction("Check for &updates", self, triggered=lambda: self.updates.check(manual=True)))
+        hm.addAction(QAction("&Install update from file…", self, triggered=lambda: self.updates.install_from_file()))
+        hm.addAction(QAction("&What's new", self, triggered=lambda: self.updates.whats_new(since=None)))
+        hm.addSeparator()
+        hm.addAction(QAction("&About", self, triggered=self.about))
+        self.updates = Updater(self)
+
+        self.status("Ready.")
+        if T["retro"] and cfg.get("boot_anim", True) and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            self.boot = BootScreen(self, on_done=self._after_boot)
+        else:
+            self._after_boot()
+
+    def _after_boot(self):
+        QTimer.singleShot(1200, self.updates.startup)
+        if self.cfg.get("token"):
+            QTimer.singleShot(200, lambda: self.refresh_account(quiet=True))
+        else:
+            QTimer.singleShot(300, self.open_settings)
+
+    def _viewer_rect(self):
+        if self.cfg.get("scanlines_on_images", False):
+            return None
+        for tab in (self.image_tab, self.stitch_tab):
+            if tab.isVisible():
+                v = tab.view
+                return v.rect().translated(v.mapTo(self, v.rect().topLeft()))
+        return None
+
+    def on_theme_changed(self):
+        retro = T["retro"]
+        names = (["[F1] IMAGES", "[F2] STORY", "[F3] CHAT", "[F4] STITCH"] if retro
+                 else ["🎨  Images", "📖  Story", "💬  Chat", "🧵  Stitch"])
+        for i, n in enumerate(names):
+            self.tabs.setTabText(i, n)
+        for lab in self.findChildren(QLabel):
+            base = lab.property("baseText")
+            if base:
+                lab.setText(heading_text(base))
+        for gb in self.findChildren(QGroupBox):
+            if gb.property("baseTitle") is None:
+                gb.setProperty("baseTitle", gb.title())
+            base = gb.property("baseTitle")
+            gb.setTitle(f"[ {base.upper()} ]" if retro else base)
+        for ed in self.findChildren(QPlainTextEdit):
+            ed.setCursorWidth(8 if retro else 1)
+        it = self.image_tab
+        it.history.setStyleSheet(strip_style())
+        it.batch_strip.setStyleSheet(strip_style())
+        it.view.restyle()
+        self.stitch_tab.view.restyle()
+        for batch in it.batches.values():
+            if batch.get("item") is not None and batch.get("thumb") is not None:
+                batch["item"].setIcon(badge_icon(batch["thumb"], len(batch["images"]), 84))
+        self.status_prefix.setText("C:\\NOVELAI>" if retro else "")
+        self.status_prefix.setVisible(retro)
+        self.status_cursor.setVisible(retro)
+        self.scanlines.setVisible(retro and self.cfg.get("scanlines", True))
+        self.scanlines.setGeometry(self.rect())
+        self.scanlines.raise_()
+        self.chat_tab.render()
+        self._show_status(self._status_text if hasattr(self, "_status_text") else "")
+
+    # ---- helpers
+    def ai_colour(self) -> QColor:
+        return qc("ai")
+
+    def _show_status(self, msg):
+        self.status_label.setText(msg.upper() if T["retro"] else msg)
+
+    def status(self, msg):
+        self._status_text = msg
+        self._flash_timer.stop()
+        self._show_status(msg)
+
+    def flash(self, msg):
+        self._show_status(msg)
+        self._flash_timer.start()
+
+    def current_status(self) -> str:
+        return self.status_label.text()
+
+    def error(self, title, msg):
+        self.status("Error — see message.")
+        QMessageBox.warning(self, title, msg)
+
+    def require_token(self) -> str | None:
+        tok = self.cfg.get("token", "").strip()
+        if not tok:
+            self.open_settings()
+            tok = self.cfg.get("token", "").strip()
+        return tok or None
+
+    def _run(self, fn, *args, on_ok=None, on_err=None):
+        w = CallWorker(fn, *args)
+        if on_ok:
+            w.result.connect(on_ok)
+        if on_err:
+            w.failed.connect(on_err)
+        w.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
+        self._workers.append(w)
+        w.start()
+
+    # ---- account / models
+    def refresh_account(self, quiet=False, then=None):
+        tok = self.cfg.get("token", "").strip()
+        if not tok:
+            return
+
+        def ok(info):
+            self.account_data = info
+            self.account.setText(f"{TIERS.get(info['tier'], info['tier'])} · {info['anlas']:,} Anlas  ")
+            self.image_tab.update_cost()
+            if then:
+                then(info)
+
+        def err(m):
+            self.account.setText("Account: offline  ")
+            if not quiet:
+                self.error("Couldn't load account info", m)
+        self._run(account_info, tok, on_ok=ok, on_err=err)
+
+    def refresh_text_models(self):
+        tok = self.require_token()
+        if not tok:
+            return
+        self.status("Loading text models…")
+
+        def ok(models):
+            self.cfg.set("text_models", models)
+            self.cfg.save()
+            for cb in (self.story_tab.model, self.chat_tab.model):
+                cur = cb.currentText()
+                cb.clear()
+                cb.addItems(models)
+                cb.setCurrentText(cur if cur in models else models[0])
+            self.flash(f"Loaded {len(models)} text model(s): {', '.join(models)}")
+        self._run(list_text_models, tok, on_ok=ok,
+                  on_err=lambda m: self.error("Couldn't load text models", m))
+
+    # ---- dialogs
+    def open_settings(self, focus_deviantart=False):
+        dlg = SettingsDialog(self, focus_deviantart=focus_deviantart)
+        if dlg.exec():
+            self.refresh_account(quiet=True)
+            self.chat_tab.render()
+
+    def about(self):
+        where = current_exe() if is_frozen() else Path(__file__).resolve()
+        QMessageBox.about(self, f"About {APP_NAME}",
+                          f"<b>{APP_NAME}</b> v{VERSION}<br>Running from: <code>{html.escape(str(where))}</code><br><br>An unofficial desktop client for "
+                          "NovelAI image and text generation (formerly “NovelAI Desktop”).<br>Not affiliated with Anlatan/NovelAI.<br><br>"
+                          f"Settings file: <code>{self.cfg.path}</code>")
+
+    def install_menu_entry(self):
+        try:
+            where = install_desktop_entry()
+            QMessageBox.information(self, "Added", f"{APP_NAME} is now in your application menu.\n\n{where}")
+        except Exception as e:  # noqa: BLE001
+            self.error("Couldn't add menu entry", str(e))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.scanlines.setGeometry(self.rect())
+        self.scanlines.raise_()
+        if getattr(self, "boot", None) is not None and self.boot.isVisible():
+            self.boot.setGeometry(self.rect())
+
+    def closeEvent(self, e):
+        for tab in (self.image_tab, self.story_tab, self.chat_tab, self.stitch_tab):
+            tab.store_settings()
+        self.cfg.set("window_size", [self.width(), self.height()])
+        self.cfg.set("tab", self.tabs.currentIndex())
+        try:
+            self.cfg.save()
+        except OSError:
+            pass
+        for w in (self.image_tab.worker, self.story_tab.worker, self.chat_tab.worker):
+            if w and w.isRunning():
+                w.cancelled = True
+        for w in [*self._workers, self.image_tab.worker, self.story_tab.worker, self.chat_tab.worker]:
+            if w and w.isRunning():
+                w.wait(1500)
+        super().closeEvent(e)
+
+
+# ----------------------------------------------------------------------------
+# Theme / install
+# ----------------------------------------------------------------------------
+
+def theme_key(cfg) -> str:
+    key = cfg.get("theme")
+    if key in THEMES:
+        return key
+    return "light" if cfg.get("dark") is False else "green"
+
+
+def apply_theme(app: QApplication, key: str):
+    global T
+    T = dict(THEMES.get(key, THEMES["green"]), key=key)
+    load_fonts()
+    app.setStyle(RetroStyle("Fusion"))
+    if key == "light":
+        p = app.style().standardPalette()
+        p.setColor(QPalette.Highlight, qc("accent"))
+        p.setColor(QPalette.Mid, qc("dim"))
+        app.setPalette(p)
+        app.setStyleSheet(modern_qss())
+        return
+    p = QPalette()
+    text = qc("text")
+    p.setColor(QPalette.Window, qc("bg"))
+    p.setColor(QPalette.WindowText, text)
+    p.setColor(QPalette.Base, qc("field"))
+    p.setColor(QPalette.AlternateBase, qc("panel"))
+    p.setColor(QPalette.ToolTipBase, qc("panel"))
+    p.setColor(QPalette.ToolTipText, text)
+    p.setColor(QPalette.Text, text)
+    p.setColor(QPalette.Button, qc("panel"))
+    p.setColor(QPalette.ButtonText, text)
+    p.setColor(QPalette.BrightText, qc("bad"))
+    p.setColor(QPalette.Highlight, text if T["retro"] else qc("accent"))
+    p.setColor(QPalette.HighlightedText, qc("bg") if T["retro"] else QColor("#ffffff"))
+    p.setColor(QPalette.Link, qc("bright"))
+    p.setColor(QPalette.Mid, qc("dim"))
+    p.setColor(QPalette.PlaceholderText, qc("dim"))
+    for role in (QPalette.Text, QPalette.ButtonText, QPalette.WindowText):
+        p.setColor(QPalette.Disabled, role, qc("dim"))
+    app.setPalette(p)
+    app.setStyleSheet(retro_qss() if T["retro"] else modern_qss())
+
+
+def _data_home() -> Path:
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+
+
+def install_desktop_entry() -> str:
+    """Copies the app into ~/.local/share and registers a .desktop launcher + icon."""
+    data = _data_home()
+    app_dir = data / APP_ID
+    app_dir.mkdir(parents=True, exist_ok=True)
+    if getattr(sys, "frozen", False):
+        target = install_binary(current_exe())
+        return f"Installed {APP_NAME} {VERSION} to {target}"
+    else:
+        src = Path(__file__).resolve()
+        target = app_dir / "geraet.py"
+        if src != target:
+            shutil.copy2(src, target)
+        exec_line = f'"{sys.executable}" "{target}"'
+    desktop = write_desktop_entry(exec_line)
+    return f"Installed {APP_NAME} {VERSION} to {target}\nLauncher: {desktop}"
+
+
+def write_desktop_entry(exec_line: str) -> Path:
+    data = _data_home()
+    icon_dir = data / "icons" / "hicolor" / "256x256" / "apps"
+    icon_dir.mkdir(parents=True, exist_ok=True)
+    make_icon_pixmap(256).save(str(icon_dir / f"{APP_ID}.png"), "PNG")
+    apps = data / "applications"
+    apps.mkdir(parents=True, exist_ok=True)
+    desktop = apps / f"{APP_ID}.desktop"
+    desktop.write_text(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        f"Name={APP_NAME}\n"
+        "GenericName=NovelAI client\n"
+        "Comment=Images, stories and chat with your NovelAI account\n"
+        f"Exec={exec_line}\n"
+        f"Icon={APP_ID}\n"
+        "Terminal=false\n"
+        "Categories=Graphics;Office;\n"
+        f"StartupWMClass={APP_ID}\n"
+        "Keywords=NovelAI;Geraet;Gerat;AI;image;story;anime;\n", "utf-8")
+    desktop.chmod(0o755)
+    os.system(f'update-desktop-database "{apps}" >/dev/null 2>&1')
+    return desktop
+
+
+def uninstall_desktop_entry() -> str:
+    data = _data_home()
+    removed = []
+    for p in (data / "applications" / f"{APP_ID}.desktop",
+              data / "icons" / "hicolor" / "256x256" / "apps" / f"{APP_ID}.png"):
+        if p.exists():
+            p.unlink()
+            removed.append(str(p))
+    if (data / APP_ID).exists():
+        shutil.rmtree(data / APP_ID)
+        removed.append(str(data / APP_ID))
+    if (data / LEGACY_ID).exists() or (data / "applications" / f"{LEGACY_ID}.desktop").exists():
+        remove_legacy_install()
+        removed.append(f"old NovelAI Desktop install ({data / LEGACY_ID})")
+    return "Removed:\n  " + "\n  ".join(removed) if removed else "Nothing to remove."
+
+
+# ----------------------------------------------------------------------------
+# Updater
+# ----------------------------------------------------------------------------
+
+GITHUB_API = os.environ.get("NAI_GITHUB_API", "https://api.github.com").rstrip("/")
+ASSET_NAME = BIN_NAME
+
+
+def parse_version(text: str) -> tuple:
+    import re
+    m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", text or "")
+    return tuple(int(x or 0) for x in m.groups()) if m else (0, 0, 0)
+
+
+def is_frozen() -> bool:
+    return bool(getattr(sys, "frozen", False))
+
+
+def current_exe() -> Path:
+    return Path(sys.executable).resolve()
+
+
+def installed_path() -> Path:
+    return _data_home() / APP_ID / BIN_NAME
+
+
+def legacy_installed_path() -> Path:
+    return _data_home() / LEGACY_ID / LEGACY_BIN
+
+
+def remove_legacy_install():
+    """Tidies away the pre-rename NovelAI Desktop launcher, icon and app folder."""
+    data = _data_home()
+    for p in (data / "applications" / f"{LEGACY_ID}.desktop",
+              data / "icons" / "hicolor" / "256x256" / "apps" / f"{LEGACY_ID}.png"):
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
+    shutil.rmtree(data / LEGACY_ID, ignore_errors=True)
+    os.system(f'update-desktop-database "{data / "applications"}" >/dev/null 2>&1')
+
+
+def child_env() -> dict:
+    """Environment for launching another copy of the app: undo what PyInstaller's
+    bootloader set up for *this* copy so the new one unpacks itself independently."""
+    env = os.environ.copy()
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    orig = env.pop("LD_LIBRARY_PATH_ORIG", None)
+    if orig is not None:
+        env["LD_LIBRARY_PATH"] = orig
+    elif is_frozen():
+        env.pop("LD_LIBRARY_PATH", None)
+    for k in ("_MEIPASS2", "_PYI_APPLICATION_HOME_DIR", "_PYI_ARCHIVE_FILE", "_PYI_PARENT_PROCESS_LEVEL",
+              "_PYI_SPLASH_IPC"):
+        env.pop(k, None)
+    return env
+
+
+def probe_version(path: Path, timeout=90) -> str | None:
+    """Asks an app file for its version (makes it executable first). Understands both
+    Gerät and pre-rename NovelAI Desktop builds."""
+    import subprocess
+    try:
+        with open(path, "rb") as fh:
+            if fh.read(4) != b"\x7fELF":
+                return None
+        path.chmod(path.stat().st_mode | 0o100)
+        out = subprocess.run([str(path), "--version"], env=child_env(), capture_output=True,
+                             text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    for line in (out.stdout or "").strip().splitlines():
+        for name in (APP_NAME, LEGACY_NAME):
+            if line.startswith(name + " "):
+                return line[len(name):].strip()
+    return None
+
+
+def downloads_dir() -> Path:
+    d = QStandardPaths.writableLocation(QStandardPaths.DownloadLocation)
+    return Path(d) if d else Path.home() / "Downloads"
+
+
+def find_download_updates(cfg) -> list[tuple[str, str]]:
+    """Newer app files in ~/Downloads, newest first: [(version, path)].
+    Results are cached per file (path+size+mtime) so start-up stays quick."""
+    d = downloads_dir()
+    cache = dict(cfg.get("probe_cache", {}))
+    found = []
+    try:
+        candidates = [p for p in d.iterdir() if p.is_file()
+                      and p.name.startswith(("Geraet", "Gerät", "Gerat", LEGACY_BIN))
+                      and not p.name.endswith((".part", ".crdownload", ".tmp", ".download", ".py"))]
+    except OSError:
+        return []
+    for p in candidates:
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        key = str(p)
+        sig = [st.st_size, int(st.st_mtime)]
+        if key in cache and cache[key][:2] == sig:
+            ver = cache[key][2]
+        else:
+            ver = probe_version(p)
+            cache[key] = sig + [ver]
+        if ver and parse_version(ver) > parse_version(VERSION):
+            found.append((ver, key))
+    # forget files that are gone
+    cfg.set("probe_cache", {k: v for k, v in cache.items() if Path(k).exists()})
+    found.sort(key=lambda t: parse_version(t[0]), reverse=True)
+    return found
+
+
+def install_binary(src: Path) -> Path:
+    """Atomically puts `src` in place as the installed app (safe even while it's running)
+    and refreshes the menu entry."""
+    target = installed_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    same_file = target.exists() and src.resolve() == target.resolve()
+    if not same_file:
+        tmp = target.with_name(target.name + ".new")
+        shutil.copyfile(src, tmp)
+        tmp.chmod(0o755)
+        os.replace(tmp, target)
+    target.chmod(0o755)
+    write_desktop_entry(f'"{target}"')
+    return target
+
+
+def restart_into(path: Path):
+    import subprocess
+    subprocess.Popen([str(path)], env=child_env(), start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    QApplication.instance().quit()
+
+
+class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
+    """GitHub sends private-release downloads on to a signed storage URL. That host
+    must NOT receive our GitHub token (it would also reject the request)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urllib.parse.urlparse(newurl).netloc != urllib.parse.urlparse(req.full_url).netloc:
+            for h in ("Authorization", "authorization"):
+                new.headers.pop(h, None)
+                new.unredirected_hdrs.pop(h, None)
+        return new
+
+
+def _gh_open(url: str, token: str = "", accept: str = "application/vnd.github+json", timeout=30):
+    headers = {"User-Agent": USER_AGENT, "Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
+    handlers = [_StripAuthOnRedirect()]
+    if url.startswith("https"):
+        handlers.append(urllib.request.HTTPSHandler(context=ssl_context()))
+    return urllib.request.build_opener(*handlers).open(req, timeout=timeout)
+
+
+def github_latest(repo: str, token: str = "") -> dict | None:
+    """Latest release with a 'Geraet' asset. Works for private repos when given a
+    read-only token (fine-grained, Contents: Read on that one repo)."""
+    repo = repo.strip().strip("/")
+    if repo.startswith("https://github.com/"):
+        repo = repo[len("https://github.com/"):]
+    if repo.count("/") != 1:
+        raise ApiError("GitHub repo should look like owner/name.")
+    try:
+        with _gh_open(f"{GITHUB_API}/repos/{repo}/releases/latest", token, timeout=20) as r:
+            rel = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise ApiError(f"No published release found for {repo}"
+                           + (" (it's private — add a token in Settings → General)." if not token else
+                              " — or the token can't see that repo.")) from None
+        if e.code == 401:
+            raise ApiError("GitHub rejected the token (expired or mistyped?). Update it in Settings.") from None
+        raise ApiError(f"GitHub: HTTP {e.code}") from None
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise ApiError(f"Couldn't check GitHub: {e}") from None
+    # Use the API asset URLs: they work for private repos (with the token) and public ones alike.
+    assets = {a.get("name"): a.get("url") or a.get("browser_download_url") for a in rel.get("assets", [])}
+    name = ASSET_NAME if ASSET_NAME in assets else LEGACY_BIN if LEGACY_BIN in assets else None
+    if not name:
+        return None
+    return {"version": rel.get("tag_name", "").lstrip("v"), "url": assets[name],
+            "sha256_url": assets.get(name + ".sha256"), "notes": rel.get("body") or "",
+            "page": rel.get("html_url", "")}
+
+
+def download_file(url: str, dest: Path, progress=None, expected_sha256: str | None = None,
+                  token: str = "") -> Path:
+    h = hashlib.sha256()
+    tmp = dest.with_name(dest.name + ".part")
+    try:
+        with _gh_open(url, token, accept="application/octet-stream", timeout=120) as r, open(tmp, "wb") as fh:
+            total = int(r.headers.get("Content-Length") or 0)
+            done = 0
+            while True:
+                chunk = r.read(1 << 16)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                h.update(chunk)
+                done += len(chunk)
+                if progress:
+                    progress(done, total)
+    except (urllib.error.URLError, OSError) as e:
+        tmp.unlink(missing_ok=True)
+        raise ApiError(f"Download failed: {e}") from None
+    if expected_sha256 and h.hexdigest().lower() != expected_sha256.lower():
+        tmp.unlink(missing_ok=True)
+        raise ApiError("The download didn't match its checksum, so it wasn't installed. Try again.")
+    os.replace(tmp, dest)
+    dest.chmod(0o755)
+    return dest
+
+
+def fetch_text(url: str, token: str = "") -> str:
+    with _gh_open(url, token, accept="application/octet-stream", timeout=20) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def main():
+    args = sys.argv[1:]
+    if "--help" in args or "-h" in args:
+        print(__doc__)
+        return 0
+    if "--version" in args:
+        print(f"{APP_NAME} {VERSION}")
+        print(f"{LEGACY_NAME} {VERSION}")   # lets pre-rename (v1.6.x) updaters recognise this build
+        return 0
+    if "--probe-update" in args:     # diagnostics: what version is that file?
+        i = args.index("--probe-update")
+        print(probe_version(Path(args[i + 1])) if i + 1 < len(args) else "usage: --probe-update FILE")
+        return 0
+    QApplication.setApplicationName(APP_NAME)
+    QApplication.setDesktopFileName(APP_ID)
+    app = QApplication(sys.argv[:1])
+    if "--install" in args:
+        print(install_desktop_entry())
+        print(f"Look for '{APP_NAME}' in your app menu (you may need to log out/in on some desktops).")
+        return 0
+    if "--uninstall" in args:
+        print(uninstall_desktop_entry())
+        print(f"Your settings are kept in {config_dir()} — delete that folder to remove them too.")
+        return 0
+    cfg = Config()
+    apply_theme(app, theme_key(cfg))
+    win = MainWindow(cfg)
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

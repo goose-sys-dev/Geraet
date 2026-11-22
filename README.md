@@ -1,0 +1,79 @@
+# Gerät
+
+A native Linux desktop client for [NovelAI](https://novelai.net), built for Bazzite (works on any modern x86-64 Linux). One file, nothing to install alongside it.
+
+*Gerät* (German: "device, apparatus") was previously called **NovelAI Desktop**.
+
+> Unofficial. Not affiliated with Anlatan / NovelAI. You need your own NovelAI subscription.
+
+## Features
+
+**Images (F1)**
+- Every NovelAI image model from V3 to V5, including character prompts (V4+)
+- Live preview: watch each step as the image forms
+- Anlas cost shown on the Generate button before you click, and the actual amount afterwards
+- Opus free-generation guard (caps size and steps so Opus generations stay free)
+- img2img: use any generated image (or a file) as a base, with Strength and Noise
+- Tag suggestions as you type, as on NovelAI's site (↑/↓, Tab/Enter, Esc)
+- Batches grouped in history, zoomable viewer (scroll to zoom, drag to pan, double-click for 100%)
+- Everything auto-saved to `~/Pictures/NovelAI`
+
+**Story (F2)**: the AI continues your text, with Memory, Author's Note, stop sequences, Retry/Undo and save/open.
+
+**Chat (F3)**: chat with NovelAI's text models, with a system prompt and Regenerate.
+
+**Stitch (F4)**: join images vertically or side by side. Pixels are copied 1:1 and the export is lossless PNG. Upload the result to DeviantArt.
+
+**DeviantArt**: upload to Sta.sh or publish to your gallery through DeviantArt's official API. Uploads are always labelled as AI-generated, with the NoAI opt-out on by default.
+
+**Look**: retro phosphor-green or amber terminal themes (with scanlines, a boot screen and CRT static between batch images), or modern dark / light.
+
+## Install
+
+1. Download `Geraet` from the [latest release](../../releases/latest).
+2. Make it runnable and start it:
+   ```bash
+   chmod +x ~/Downloads/Geraet && ~/Downloads/Geraet
+   ```
+3. It offers to install itself into your app menu. Click **Install & restart**.
+
+It lives in `~/.local/share/geraet/` and appears in the menu as **Gerät**. To remove it, run `~/.local/share/geraet/Geraet --uninstall`. Your settings stay in `~/.config/geraet/` until you delete them.
+
+## Updates
+
+Gerät updates itself. Each new version is published here as a release, and the app offers **Download, install & restart** on launch (or use Help → Check for updates). Downloads are checked against their `.sha256` before installing.
+
+Because this repo is private, the app needs a read-only token to see the releases:
+
+1. GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate new token
+2. Repository access: **Only select repositories** → `Gert`
+3. Permissions: **Contents → Read-only** (nothing else)
+4. In Gerät: Settings → General → **GitHub releases** = `TheQuartzite/Gert`, then paste the token into **GitHub token**
+
+Without that, it still finds new versions you download into `~/Downloads`.
+
+Help → What's new shows the changes. The version is always in the window title and status bar.
+
+## Setup notes
+
+- **NovelAI token**: novelai.net → User Settings → Account → *Get Persistent API Token* (starts with `pst-`). Paste it into Settings.
+- **DeviantArt**: register a free app at [deviantart.com/developers/apps](https://www.deviantart.com/developers/apps) with client type **Public** and add the redirect URI shown in Settings → DeviantArt (default `http://localhost:8457/callback`) to its whitelist. Then paste the `client_id` into Settings and click **Link account**. The link lasts three months.
+
+All tokens are stored only on your machine, in `~/.config/geraet/config.json` (mode 600).
+
+## Building from source
+
+```bash
+pip install pyside6-essentials pyinstaller certifi
+./build.sh            # → dist/Geraet and dist/Geraet.sha256
+```
+
+Or run it directly with `python3 geraet.py` (needs PySide6). The bundled fonts are only used in the built app; the script falls back to your system's monospace font.
+
+## Publishing a release
+
+Tag `vX.Y.Z` and attach `dist/Geraet` and `dist/Geraet.sha256`. The tag must be newer than the installed version for the updater to offer it. Until everyone is past v1.6.x, also attach the same file as `NovelAI-Desktop` (with its `.sha256`) so the old updater can find it.
+
+## Credits
+
+Fonts: [VT323](https://fonts.google.com/specimen/VT323) and [IBM Plex Mono](https://github.com/IBM/plex), both under the SIL Open Font License (see `fonts/`).
