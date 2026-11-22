@@ -14,7 +14,7 @@ run() {  # size label
     sleep 5; shot "$2-$s"
   done
   # boot animation once, unskipped
-  adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity >/dev/null; sleep 1.5; shot "$2-boot"
+  adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity >/dev/null; sleep 3.5; shot "$2-boot"
 }
 run 1080x2400 phone 420
 run 2560x1600 tablet 320
