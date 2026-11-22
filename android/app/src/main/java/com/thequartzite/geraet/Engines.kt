@@ -353,7 +353,7 @@ class RefItem(val bytes: ByteArray, val source: String) {
     var strength by mutableStateOf(1f)
     var second by mutableStateOf(1f)
     var mode = ""
-    fun setMode(m: String) {
+    fun applyMode(m: String) {
         if (m == mode) return
         mode = m; strength = if (m == "precise") 1f else 0.6f; second = 1f
     }

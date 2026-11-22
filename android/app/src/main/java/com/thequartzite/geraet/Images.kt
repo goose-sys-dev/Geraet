@@ -155,7 +155,7 @@ class ImagesState(private val app: AppState) {
 
     fun refsSupported() = if (refMode == "precise") Refs.supportsPrecise(model) else Refs.supportsVibe(model)
 
-    fun refItems(): List<Refs.Item> = if (local() || !refsSupported()) emptyList() else refs.onEach { it.setMode(refMode) }.map { it.item() }
+    fun refItems(): List<Refs.Item> = if (local() || !refsSupported()) emptyList() else refs.onEach { it.applyMode(refMode) }.map { it.item() }
 
     fun estimate(): NovelAI.Estimate {
         val (w, h, st) = effective()
@@ -168,11 +168,11 @@ class ImagesState(private val app: AppState) {
 
     fun addRef(bytes: ByteArray, source: String) {
         if (refs.size >= Refs.MAX) return app.flash("Up to ${Refs.MAX} references here.")
-        try { refs += RefItem(bytes, source).also { it.setMode(refMode) } } catch (e: ApiError) { return app.error("Can't use that image", e.message ?: "") }
+        try { refs += RefItem(bytes, source).also { it.applyMode(refMode) } } catch (e: ApiError) { return app.error("Can't use that image", e.message ?: "") }
         app.flash("Reference added." + if (refsSupported()) "" else " It's used with V4.5 models.")
     }
 
-    fun setRefMode(m: String) { refMode = m; refs.forEach { it.setMode(m) } }
+    fun switchRefMode(m: String) { refMode = m; refs.forEach { it.applyMode(m) } }
 
     private fun persist() {
         listOf("img_model" to model, "img_prompt" to prompt.text, "img_quality" to quality, "img_quality_tags" to qualityTags,
@@ -544,7 +544,7 @@ private fun ImageControls(app: AppState, s: ImagesState) {
 
     if (!s.local()) Section("References") {
         Chooser(null, listOf("Precise Reference — keep a character or style" to "precise", "Vibe Transfer — borrow the overall feel" to "vibe"),
-            s.refMode, { s.setRefMode(it) })
+            s.refMode, { s.switchRefMode(it) })
         s.refs.forEach { r ->
             Column(Modifier.fillMaxWidth().border(1.dp, p.faint).padding(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
