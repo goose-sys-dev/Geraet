@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val app = AppState.get(this)
         app.refreshAccount()
+        if (savedInstanceState == null && app.updater.autoCheck) app.updater.check(manual = false)
         setContent { GeraetApp(app) }
     }
 }
@@ -91,6 +92,7 @@ fun GeraetApp(app: AppState) {
                     if (!wide) BottomNav(screen) { screen = it }
                 }
             }
+            app.daUpload?.let { DaUploadDialog(app, it) { app.daUpload = null } }
             app.dialog?.let { GooseDialog(it) { app.dialog = null } }
             if (booting) BootScreen { booting = false }
         }

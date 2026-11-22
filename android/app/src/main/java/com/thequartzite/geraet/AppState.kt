@@ -58,6 +58,8 @@ class AppState private constructor(ctx: Context) {
     val stitch by lazy { StitchState(this) }
     val story by lazy { StoryState(this) }
     val chat by lazy { ChatState(this) }
+    val da by lazy { DaAccount(this) }
+    val updater by lazy { Updater(this) }
     var daUpload by mutableStateOf<DaUploadRequest?>(null)
 
     var account by mutableStateOf<NovelAI.Account?>(null)
