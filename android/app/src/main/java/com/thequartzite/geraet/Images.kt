@@ -116,7 +116,7 @@ class ImagesState(private val app: AppState) {
 
     fun family() = if (NovelAI.isV4Plus(model)) "v4" else "v3"
 
-    fun setModel(m: String) {
+    fun chooseModel(m: String) {
         val oldFam = family()
         model = m
         val fam = family()
@@ -428,7 +428,7 @@ private fun ImageControls(app: AppState, s: ImagesState) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) app.run("Couldn't open image", { Storage.read(ctx, uri) }, onOk = { s.setBase(it, "from your gallery") })
     }
-    Chooser("Model", NovelAI.imageModels, s.model, { s.setModel(it) })
+    Chooser("Model", NovelAI.imageModels, s.model, { s.chooseModel(it) })
     Heading("Prompt")
     TagField(s.prompt, { s.prompt = it }, { s.suggest(it) }, enabled = app.tagSuggest,
         placeholder = "1girl, silver hair, starry night, city lights", minLines = 3)

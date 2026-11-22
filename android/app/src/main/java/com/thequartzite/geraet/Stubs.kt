@@ -7,8 +7,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 
 // Temporary placeholders while the real screens are written.
-@Composable fun StoryScreen(app: AppState, wide: Boolean) = Placeholder("Story")
-@Composable fun ChatScreen(app: AppState, wide: Boolean) = Placeholder("Chat")
 @Composable fun StitchScreen(app: AppState, wide: Boolean) = Placeholder("Stitch")
 @Composable fun ExtraSettings(app: AppState) {}
 @Composable private fun Placeholder(name: String) =

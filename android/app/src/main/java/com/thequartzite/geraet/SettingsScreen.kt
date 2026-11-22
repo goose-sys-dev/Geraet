@@ -41,7 +41,7 @@ fun SettingsScreen(app: AppState) {
                 Dim("Paste your persistent API token: novelai.net → User Settings → Account → Get Persistent API Token (starts with pst-). It stays on this device.")
                 Field(tok, { tok = it }, label = "API token", placeholder = "pst-…", password = true)
                 ButtonRow {
-                    PrimaryButton("Save", { app.setToken(tok); result = "Saved." })
+                    PrimaryButton("Save", { app.saveToken(tok); result = "Saved." })
                     GhostButton("Test", {
                         result = "Checking…"
                         app.run("Token check", { NovelAI.account(tok.trim()) },

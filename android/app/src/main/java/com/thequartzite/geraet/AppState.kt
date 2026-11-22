@@ -56,6 +56,8 @@ class AppState private constructor(ctx: Context) {
 
     val images by lazy { ImagesState(this) }
     val stitch by lazy { StitchState(this) }
+    val story by lazy { StoryState(this) }
+    val chat by lazy { ChatState(this) }
     var daUpload by mutableStateOf<DaUploadRequest?>(null)
 
     var account by mutableStateOf<NovelAI.Account?>(null)
@@ -70,7 +72,7 @@ class AppState private constructor(ctx: Context) {
     fun save(k: String, v: Any?) = prefs.put(k, v)
 
     fun setTheme(key: String) { themeKey = key; save("theme", key) }
-    fun setToken(t: String) { token = t.trim(); save("token", token); refreshAccount() }
+    fun saveToken(t: String) { token = t.trim(); save("token", token); refreshAccount() }
 
     fun busy(key: String, on: Boolean) {
         if (on) { if (key !in busyJobs) busyJobs += key; holdJob?.cancel(); held = null } else busyJobs.remove(key)
