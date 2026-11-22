@@ -372,4 +372,3 @@ fun DaUploadDialog(app: AppState, req: DaUploadRequest, onClose: () -> Unit) {
     }
 }
 
-private fun Modifier.widthIn(max = 640.dp) = this.then(Modifier.heightIn(max = 2000.dp))

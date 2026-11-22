@@ -169,7 +169,6 @@ fun UpdateSettings(app: AppState) {
     }
 }
 
-private fun Modifier.fillMaxWidth() = this.then(androidx.compose.foundation.layout.fillMaxWidth())
 
 @Composable
 fun ExtraSettings(app: AppState) {
