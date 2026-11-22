@@ -1222,6 +1222,54 @@ def civitai_download(item: dict, folder: str, token: str = "", progress=None, ca
     return dest
 
 
+# ----------------------------------------------------------------------------
+# KDE Connect: send images to your phone
+# ----------------------------------------------------------------------------
+
+def kdeconnect_cli() -> str | None:
+    return shutil.which("kdeconnect-cli")
+
+
+def kdeconnect_devices() -> list[tuple[str, str]]:
+    """Paired devices that are reachable right now: [(id, name)]."""
+    import subprocess
+    cli = kdeconnect_cli()
+    if not cli:
+        raise ApiError("KDE Connect isn't installed on this computer (kdeconnect-cli wasn't found).")
+    try:
+        out = subprocess.run([cli, "-a", "--id-name-only"], capture_output=True, text=True, timeout=10,
+                             env=child_env()).stdout
+    except (OSError, subprocess.SubprocessError) as e:
+        raise ApiError(f"KDE Connect didn't answer: {e}") from None
+    devs = []
+    for line in out.splitlines():
+        if line.strip() and " " in line.strip():
+            did, name = line.strip().split(" ", 1)
+            devs.append((did, name))
+    return devs
+
+
+def kdeconnect_send(device_id: str, paths: list[str]) -> None:
+    import subprocess
+    cli = kdeconnect_cli()
+    if not cli:
+        raise ApiError("KDE Connect isn't installed on this computer.")
+    for path in paths:
+        r = subprocess.run([cli, "-d", device_id, "--share", path], capture_output=True, text=True, timeout=60,
+                           env=child_env())
+        if r.returncode != 0:
+            raise ApiError(f"KDE Connect couldn't send {Path(path).name}: {(r.stderr or r.stdout).strip()}")
+
+
+def share_temp_file(data: bytes, name: str) -> str:
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    d = Path(base) / APP_ID / "outbox"
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"{name}.{image_ext(data)}"
+    path.write_bytes(data)
+    return str(path)
+
+
 def fetch_bytes(url: str, timeout=20) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     ctx = ssl_context() if url.startswith("https") else None
@@ -1485,6 +1533,22 @@ THEMES = {
               "bg": "#efeff3", "panel": "#ffffff", "field": "#ffffff", "text": "#1d1d24",
               "bright": "#000000", "dim": "#6b6d7d", "faint": "#d0d0da", "accent": "#5b3fd6",
               "ai": "#5b2a9a", "bad": "#c62828"},
+    "aero": {"name": "Frutiger Aero", "retro": False, "style": "aero",
+             "bg": "#cfeeff", "panel": "#f3fbff", "field": "#ffffff", "text": "#0d3b5e",
+             "bright": "#000000", "dim": "#4d7895", "faint": "#a8d4ee", "accent": "#1c97e6",
+             "ai": "#24803a", "bad": "#d0312d", "goose": "#2b86cf", "beak": "#ffa726", "outfit": "leaf"},
+    "metro": {"name": "Frutiger Metro", "retro": False, "style": "metro",
+              "bg": "#111111", "panel": "#1d1d1d", "field": "#262626", "text": "#ffffff",
+              "bright": "#ffffff", "dim": "#9a9a9a", "faint": "#3a3a3a", "accent": "#e3008c",
+              "ai": "#00b7ff", "bad": "#ff5c5c", "goose": "#ffffff", "beak": "#ff8c00", "outfit": "headphones"},
+    "soviet": {"name": "Soviet", "retro": False, "style": "soviet",
+               "bg": "#ece0c4", "panel": "#f5ebd3", "field": "#fbf5e6", "text": "#1c1410",
+               "bright": "#000000", "dim": "#755a44", "faint": "#cbb48d", "accent": "#c4161c",
+               "ai": "#a01010", "bad": "#c4161c", "goose": "#1c1410", "beak": "#e0a526", "outfit": "ushanka"},
+    "vapor": {"name": "Vaporwave", "retro": False, "style": "vapor",
+              "bg": "#1b0b33", "panel": "#2a1150", "field": "#13072a", "text": "#ff8ad8",
+              "bright": "#fffb96", "dim": "#b967ff", "faint": "#4d2b80", "accent": "#01cdfe",
+              "ai": "#05ffa1", "bad": "#ff5c7a", "goose": "#ff71ce", "beak": "#fffb96", "outfit": "shades"},
 }
 T = dict(THEMES["green"], key="green")      # the active theme
 RETRO_BODY = "IBM Plex Mono"
@@ -1645,6 +1709,175 @@ QFrame#refRow {{ border: 1px solid {c['faint']}; border-radius: 6px; }}
 """
 
 
+def themed_qss() -> str:
+    """Extra styling for the Frutiger Aero, Frutiger Metro, Soviet and Vaporwave looks."""
+    c, st = T, T.get("style")
+    arrows = arrow_images()
+    common = f"""
+QComboBox::down-arrow {{ image: url("{arrows['down']}"); width: 12px; height: 12px; }}
+QComboBox::drop-down {{ border: none; width: 20px; }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url("{arrows['up']}"); width: 9px; height: 9px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{arrows['down']}"); width: 9px; height: 9px; }}
+QLabel#dim {{ color: {c['dim']}; }}
+QFrame#refRow {{ border: 1px solid {c['faint']}; }}
+QLabel#baseThumb {{ border: 1px dashed {c['dim']}; color: {c['dim']}; }}
+"""
+    if st == "aero":
+        return common + f"""
+* {{ font-family: "Segoe UI", "Noto Sans", "Cantarell", sans-serif; font-size: 13px; }}
+QMainWindow, QDialog {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #9fdcff, stop:0.55 #dff4ff, stop:1 #c8f0c8); }}
+QTabWidget::pane {{ border: 1px solid #ffffff; border-radius: 12px; top: -1px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,230), stop:1 rgba(235,248,255,215)); }}
+QTabBar::tab {{ padding: 6px 18px; margin-right: 4px; border: 1px solid #8fcbef; border-bottom: none;
+    border-top-left-radius: 10px; border-top-right-radius: 10px; color: {c['text']};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:0.5 #e4f4ff, stop:0.51 #cbe9fb, stop:1 #e9f7ff); }}
+QTabBar::tab:selected {{ color: #ffffff; border-color: #1479c4;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #7fd0ff, stop:0.5 #2a9df0, stop:0.51 #1487dc, stop:1 #47b6ff); }}
+QPlainTextEdit, QLineEdit, QTextBrowser, QSpinBox, QDoubleSpinBox, QComboBox, QListWidget {{
+    background: #ffffff; border: 1px solid #9ccfee; border-radius: 8px; padding: 3px; color: {c['text']};
+    selection-background-color: #4fb3f5; }}
+QPlainTextEdit:focus, QLineEdit:focus, QComboBox:focus {{ border: 1px solid #1c97e6; }}
+QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
+QPushButton, QToolButton {{ color: {c['text']}; border: 1px solid #6fb7e3; border-radius: 11px; padding: 4px 14px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:0.48 #e3f3ff, stop:0.52 #c4e5fb, stop:1 #e8f7ff); }}
+QPushButton:hover, QToolButton:hover {{ border-color: #1c97e6;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:0.48 #d4efff, stop:0.52 #a9dcff, stop:1 #dff4ff); }}
+QPushButton:disabled, QToolButton:disabled {{ color: #9bb7c9; border-color: #c4dff0; }}
+QPushButton#generate {{ color: #ffffff; font-weight: 700; font-size: 15px; border: 1px solid #2f8f2f; border-radius: 14px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #b6f28a, stop:0.48 #5fcf3e, stop:0.52 #3fb424, stop:1 #7be25a); }}
+QPushButton#generate:hover {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #cbff9f, stop:0.48 #74df52, stop:0.52 #4cc42f, stop:1 #8ef06c); }}
+QPushButton#generate:disabled {{ color: #e8f5e8; border-color: #9ccc9c; background: #b9dcb9; }}
+QPushButton#generate[short="true"] {{ border-color: #b22222; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffb0a8, stop:0.5 #e0453a, stop:1 #f07a70); }}
+QGroupBox {{ border: 1px solid #ffffff; border-radius: 12px; margin-top: 14px; padding: 10px 6px 6px 6px;
+    background: rgba(255,255,255,140); }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: #0f5f99; font-weight: 600; }}
+QLabel#heading {{ color: #0f5f99; font-weight: 600; font-size: 14px; }}
+QProgressBar {{ border: 1px solid #7dbde6; border-radius: 8px; background: #ffffff; text-align: center; color: {c['text']}; }}
+QProgressBar::chunk {{ border-radius: 7px; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #b6f28a, stop:0.5 #4ec22f, stop:1 #8ef06c); }}
+QStatusBar {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:1 #cfeaff); border-top: 1px solid #9ccfee; }}
+QMenuBar {{ background: transparent; }}
+QSlider::groove:horizontal {{ height: 6px; border-radius: 3px; background: #d5ecfa; }}
+QSlider::sub-page:horizontal {{ border-radius: 3px; background: #4fb3f5; }}
+QSlider::handle:horizontal {{ width: 16px; margin: -6px 0; border-radius: 8px; border: 1px solid #1c86d1;
+    background: qradialgradient(cx:0.4, cy:0.3, radius:0.8, stop:0 #ffffff, stop:1 #6cc6ff); }}
+QFrame#refRow {{ border: 1px solid #b6dcf2; border-radius: 10px; background: rgba(255,255,255,160); }}
+"""
+    if st == "metro":
+        return common + f"""
+* {{ font-family: "Segoe UI", "Open Sans", "Noto Sans", sans-serif; font-size: 13px; }}
+QMainWindow, QDialog {{ background: {c['bg']}; }}
+QTabWidget::pane {{ border: none; border-top: 1px solid {c['faint']}; }}
+QTabBar::tab {{ background: transparent; color: #6f6f6f; font-size: 26px; font-weight: 300; padding: 2px 18px 6px 0; border: none; }}
+QTabBar::tab:selected {{ color: #ffffff; }}
+QTabBar::tab:hover:!selected {{ color: #bdbdbd; }}
+QPlainTextEdit, QLineEdit, QTextBrowser, QSpinBox, QDoubleSpinBox, QComboBox, QListWidget {{
+    background: {c['field']}; border: 2px solid {c['field']}; border-radius: 0; color: #ffffff; selection-background-color: {c['accent']}; }}
+QPlainTextEdit:focus, QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{ border: 2px solid {c['accent']}; background: #ffffff; color: #111111; }}
+QPushButton, QToolButton {{ background: transparent; color: #ffffff; border: 2px solid #ffffff; border-radius: 0; padding: 3px 14px; }}
+QPushButton:hover, QToolButton:hover {{ background: #333333; }}
+QPushButton:pressed, QToolButton:pressed {{ background: #ffffff; color: #111111; }}
+QPushButton:disabled, QToolButton:disabled {{ color: #555555; border-color: #444444; }}
+QPushButton#generate {{ background: {c['accent']}; border: none; font-size: 16px; font-weight: 600; text-align: left; padding: 6px 14px; }}
+QPushButton#generate:hover {{ background: #ff2aa9; }}
+QPushButton#generate:disabled {{ background: #4a2a3d; color: #9a7a8d; }}
+QPushButton#generate[short="true"] {{ background: #c50f1f; }}
+QGroupBox {{ border: none; border-left: 4px solid {c['accent']}; margin-top: 22px; padding: 6px 4px 4px 10px; background: {c['panel']}; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 0; padding: 0; color: #ffffff; font-size: 17px; font-weight: 300; }}
+QLabel#heading {{ color: #ffffff; font-size: 17px; font-weight: 300; }}
+QProgressBar {{ border: none; background: #2b2b2b; height: 6px; text-align: center; color: #ffffff; }}
+QProgressBar::chunk {{ background: {c['accent']}; }}
+QStatusBar {{ background: {c['accent']}; color: #ffffff; }}
+QStatusBar QLabel {{ color: #ffffff; }}
+QSlider::groove:horizontal {{ height: 4px; background: #444444; }}
+QSlider::sub-page:horizontal {{ background: {c['accent']}; }}
+QSlider::handle:horizontal {{ width: 10px; margin: -8px 0; background: #ffffff; }}
+QCheckBox::indicator {{ width: 14px; height: 14px; border: 2px solid #ffffff; background: transparent; }}
+QCheckBox::indicator:checked {{ background: {c['accent']}; border-color: {c['accent']}; }}
+QMenu {{ background: #1d1d1d; border: 1px solid #3a3a3a; }}
+QMenu::item:selected {{ background: {c['accent']}; }}
+QScrollBar:vertical {{ background: transparent; width: 8px; }}
+QScrollBar::handle:vertical {{ background: #555555; min-height: 24px; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
+"""
+    if st == "soviet":
+        return common + f"""
+* {{ font-family: "DejaVu Sans Condensed", "Noto Sans", "Arial Narrow", sans-serif; font-size: 13px; }}
+QMainWindow, QDialog {{ background: {c['bg']}; }}
+QTabWidget::pane {{ border: 3px solid #1c1410; top: -3px; background: {c['bg']}; }}
+QTabBar::tab {{ background: #1c1410; color: #ece0c4; font-weight: 900; font-size: 15px;
+    padding: 5px 18px; margin-right: 4px; border: none; }}
+QTabBar::tab:selected {{ background: #c4161c; color: #fff3d6; }}
+QTabBar::tab:hover:!selected {{ background: #4a1210; }}
+QPlainTextEdit, QLineEdit, QTextBrowser, QSpinBox, QDoubleSpinBox, QComboBox, QListWidget {{
+    background: {c['field']}; border: 2px solid #1c1410; border-radius: 0; color: #1c1410;
+    selection-background-color: #c4161c; selection-color: #fff3d6; }}
+QPlainTextEdit:focus, QLineEdit:focus, QComboBox:focus {{ border: 2px solid #c4161c; }}
+QPushButton, QToolButton {{ background: #1c1410; color: #ece0c4; border: none; border-radius: 0; padding: 4px 14px;
+    font-weight: 800; }}
+QPushButton:hover, QToolButton:hover {{ background: #c4161c; color: #fff3d6; }}
+QPushButton:disabled, QToolButton:disabled {{ background: #b8a585; color: #ece0c4; }}
+QPushButton#generate {{ background: #c4161c; color: #fff3d6; font-size: 17px; font-weight: 900;
+    border-bottom: 4px solid #7a0c10; }}
+QPushButton#generate:hover {{ background: #de2027; }}
+QPushButton#generate:disabled {{ background: #9a6a5a; border-bottom-color: #6a4a3a; }}
+QPushButton#generate[short="true"] {{ background: #1c1410; }}
+QGroupBox {{ border: 2px solid #1c1410; margin-top: 18px; padding: 12px 6px 6px 6px; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 8px; padding: 1px 8px; background: #c4161c; color: #fff3d6;
+    font-weight: 900; }}
+QLabel#heading {{ color: #c4161c; font-weight: 900; }}
+QProgressBar {{ border: 2px solid #1c1410; background: {c['field']}; text-align: center; color: #1c1410; font-weight: 800; }}
+QProgressBar::chunk {{ background: #c4161c; }}
+QStatusBar {{ background: #1c1410; color: #ece0c4; }}
+QStatusBar QLabel {{ color: #ece0c4; font-weight: 700; }}
+QMenuBar {{ background: #c4161c; color: #fff3d6; font-weight: 800; }}
+QMenuBar::item:selected {{ background: #1c1410; }}
+QSlider::groove:horizontal {{ height: 6px; background: #cbb48d; }}
+QSlider::sub-page:horizontal {{ background: #c4161c; }}
+QSlider::handle:horizontal {{ width: 10px; margin: -6px 0; background: #1c1410; }}
+QCheckBox::indicator {{ width: 13px; height: 13px; border: 2px solid #1c1410; background: {c['field']}; }}
+QCheckBox::indicator:checked {{ background: #c4161c; }}
+QFrame#refRow {{ border: 2px solid #1c1410; }}
+"""
+    if st == "vapor":
+        return common + f"""
+* {{ font-family: "{RETRO_BODY}", monospace; font-size: 13px; }}
+QMainWindow, QDialog {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1b0b33, stop:0.6 #3a0d5c, stop:1 #7a1f6e); }}
+QTabWidget::pane {{ border: 1px solid #ff71ce; top: -1px; background: rgba(19,7,42,200); }}
+QTabBar::tab {{ font-family: "{RETRO_DISPLAY}"; font-size: 22px; color: #b967ff; background: transparent; padding: 2px 16px;
+    border: 1px solid transparent; }}
+QTabBar::tab:selected {{ color: #13072a; border: none;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ff71ce, stop:1 #01cdfe); }}
+QPlainTextEdit, QLineEdit, QTextBrowser, QSpinBox, QDoubleSpinBox, QComboBox, QListWidget {{
+    background: rgba(19,7,42,230); border: 1px solid #b967ff; border-radius: 0; color: #ffd6f3;
+    selection-background-color: #01cdfe; selection-color: #13072a; }}
+QPlainTextEdit:focus, QLineEdit:focus, QComboBox:focus {{ border: 1px solid #01cdfe; }}
+QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
+QPushButton, QToolButton {{ font-family: "{RETRO_DISPLAY}"; font-size: 20px; color: #01cdfe; background: rgba(42,17,80,220);
+    border: 1px solid #01cdfe; border-radius: 0; padding: 1px 12px; }}
+QPushButton:hover, QToolButton:hover {{ color: #fffb96; border-color: #fffb96; }}
+QPushButton:disabled, QToolButton:disabled {{ color: #5a3a8a; border-color: #4d2b80; }}
+QPushButton#generate {{ font-size: 24px; color: #13072a; border: none;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ff71ce, stop:0.5 #b967ff, stop:1 #01cdfe); }}
+QPushButton#generate:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ff9ade, stop:0.5 #cf8fff, stop:1 #5ee3ff); }}
+QPushButton#generate:disabled {{ background: #4d2b80; color: #8a6ab8; }}
+QPushButton#generate[short="true"] {{ background: #ff5c7a; }}
+QGroupBox {{ border: 1px solid #b967ff; margin-top: 16px; padding: 10px 6px 6px 6px; background: rgba(42,17,80,120); }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 6px; color: #fffb96; font-family: "{RETRO_DISPLAY}"; font-size: 20px; }}
+QLabel#heading {{ color: #01cdfe; font-family: "{RETRO_DISPLAY}"; font-size: 20px; }}
+QProgressBar {{ border: 1px solid #ff71ce; background: #13072a; text-align: center; color: #fffb96; }}
+QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ff71ce, stop:1 #01cdfe); }}
+QStatusBar {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2a1150, stop:1 #4a1460); border-top: 1px solid #ff71ce; }}
+QSlider::groove:horizontal {{ height: 4px; background: #4d2b80; }}
+QSlider::sub-page:horizontal {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ff71ce, stop:1 #01cdfe); }}
+QSlider::handle:horizontal {{ width: 10px; margin: -6px 0; background: #fffb96; }}
+QCheckBox::indicator {{ width: 12px; height: 12px; border: 1px solid #ff71ce; background: #13072a; }}
+QCheckBox::indicator:checked {{ background: #01cdfe; }}
+QMenu {{ background: #2a1150; border: 1px solid #ff71ce; }}
+QMenu::item:selected {{ background: #ff71ce; color: #13072a; }}
+"""
+    return ""
+
+
 class RetroStyle(QProxyStyle):
     """Fusion, plus a chunky block text cursor in the retro themes."""
 
@@ -1732,6 +1965,10 @@ class ZoomView(QGraphicsView):
         self.goose = QGraphicsPixmapItem()
         self.scene().addItem(self.goose)
         self.goose_state = "idle"
+        self.waiting = False
+        self.wait_text = ""
+        self._peck_frame = 0
+        self._peck_timer = QTimer(self, interval=320, timeout=self._peck_tick)
         self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
@@ -1767,13 +2004,31 @@ class ZoomView(QGraphicsView):
         """The goose above the placeholder text: idle, work (waiting for the first image) or error."""
         self.goose_state = state
         size = 120
-        self.goose.setPixmap(goose_pixmap(state, size, bg=T["field"], dpr=self.devicePixelRatioF()))
+        shown = "peck" if self.waiting else state
+        self.goose.setPixmap(goose_pixmap(shown, size, bg=T["field"], dpr=self.devicePixelRatioF(),
+                                          frame=self._peck_frame))
         pr = self.placeholder.boundingRect()
         self.goose.setPos(pr.width() / 2 - size / 2, -size - 12)
         self.goose.setVisible(not self.has_image)
         if not self.has_image:
             self.scene().setSceneRect(self._placeholder_rect())
             self.centerOn(self._placeholder_rect().center())
+
+    def set_waiting(self, on: bool, text: str = ""):
+        """While waiting for the first preview (or with live preview off) the goose pecks at bread:
+        in the middle of an empty viewer, or in a small corner badge over the last image."""
+        self.wait_text = text
+        if on != self.waiting:
+            self.waiting = on
+            self._peck_timer.start() if on else self._peck_timer.stop()
+            self.set_goose(self.goose_state)
+        self.viewport().update()
+
+    def _peck_tick(self):
+        self._peck_frame += 1
+        if not self.has_image:
+            self.set_goose(self.goose_state)
+        self.viewport().update()
 
     def _placeholder_rect(self):
         return self.placeholder.sceneBoundingRect().united(self.goose.sceneBoundingRect())
@@ -1801,6 +2056,27 @@ class ZoomView(QGraphicsView):
         self.viewport().update()
 
     def drawForeground(self, painter, rect):
+        if self.waiting and self.has_image:
+            painter.save()
+            painter.resetTransform()
+            vr = self.viewport().rect()
+            gsz = 64
+            pix = goose_pixmap("peck", gsz, bg=T["panel"], dpr=self.devicePixelRatioF(), frame=self._peck_frame)
+            w, h = gsz + 20 + (90 if self.wait_text else 0), gsz + 12
+            x, y = vr.width() - w - 12, vr.height() - h - 12
+            bg = qc("panel")
+            bg.setAlpha(225)
+            painter.setPen(qc("dim"))
+            painter.setBrush(bg)
+            painter.drawRoundedRect(x, y, w, h, 0 if T["retro"] else 10, 0 if T["retro"] else 10)
+            painter.drawPixmap(x + 8, y + 6, pix)
+            if self.wait_text:
+                f = QFont(RETRO_DISPLAY if T["retro"] else self.font().family())
+                f.setPixelSize(22 if T["retro"] else 14)
+                painter.setFont(f)
+                painter.setPen(qc("text"))
+                painter.drawText(x + gsz + 14, y, w - gsz - 18, h, Qt.AlignVCenter | Qt.AlignLeft, self.wait_text)
+            painter.restore()
         if self._fx_t is None:
             return
         t = self._fx_t
@@ -2560,8 +2836,34 @@ class _ProgressRelay(QObject):
 HEADINGS: list = []      # (label, base text) — reworded when the theme changes
 
 
+def fullwidth(text: str) -> str:
+    return "".join(chr(ord(ch) + 0xFEE0) if "!" <= ch <= "~" else ("\u3000" if ch == " " else ch) for ch in text)
+
+
 def heading_text(base: str) -> str:
-    return f"> {base.upper()}" if T["retro"] else base
+    st = T.get("style")
+    if T["retro"]:
+        return f"> {base.upper()}"
+    if st == "soviet":
+        return f"★ {base.upper()}"
+    if st == "vapor":
+        return fullwidth(base.upper())
+    if st == "metro":
+        return base.lower()
+    return base
+
+
+def group_title(base: str) -> str:
+    st = T.get("style")
+    if T["retro"]:
+        return f"[ {base.upper()} ]"
+    if st == "soviet":
+        return f"★ {base.upper()}"
+    if st == "vapor":
+        return f"✧ {base.lower()} ✧"
+    if st == "metro":
+        return base.lower()
+    return base
 
 
 def labelled(text):
@@ -2601,8 +2903,55 @@ def unit_svg(small: bool = False, phosphor=None, body=None, screen=None, grille=
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{o}</svg>'
 
 
-def goose_svg(state: str = "idle", color=None, bg="#020904", beak=None) -> str:
-    """The mascot, GOOSE.SYS. States: idle, work, error, done."""
+def _star(cx, cy, r, fill):
+    pts = []
+    for i in range(10):
+        a = math.pi / 2 + i * math.pi / 5
+        rr = r if i % 2 == 0 else r * 0.42
+        pts.append(f"{cx + rr * math.cos(a):.2f},{cy - rr * math.sin(a):.2f}")
+    return f'<polygon points="{" ".join(pts)}" fill="{fill}"/>'
+
+
+# Where the head is in each pose: (centre x, centre y, rx, ry), plus neck and beak.
+GOOSE_POSES = {
+    "up": ((86, 28, 10, 8.5), "M80 74 C86 58 82 46 84 36", "M94 24 L110 28 L94 32 Z"),
+    "work": ((99, 72, 9, 7.5), "M80 74 C90 64 94 60 96 66", "M104 76 L110 88 L100 80 Z"),
+    "peck0": ((99, 96, 9, 7.5), "M80 74 C92 76 96 86 97 92", "M104 99 L107 110 L100 103 Z"),
+    "peck1": ((97, 82, 9, 7.5), "M80 74 C90 68 94 72 95 80", "M103 83 L113 89 L102 88 Z"),
+}
+
+
+def goose_outfit(outfit: str, head, c) -> str:
+    """Little hats and accessories for the themed looks."""
+    cx, cy, rx, ry = head
+    if outfit == "ushanka":          # Soviet: fur hat with a red star
+        return (f'<rect x="{cx - 12}" y="{cy - 17}" width="22" height="11" rx="4" fill="#6b4a2b"/>'
+                f'<rect x="{cx - 13}" y="{cy - 8}" width="6" height="12" rx="2" fill="#6b4a2b"/>'
+                f'<rect x="{cx - 13}" y="{cy - 9}" width="24" height="4.5" rx="2" fill="#8d6a45"/>'
+                + _star(cx - 1, cy - 12, 4.2, "#d8261d"))
+    if outfit == "shades":           # Vaporwave: pixel sunglasses
+        return (f'<path d="M{cx - 9} {cy - 5} L{cx - 2} {cy - 5}" stroke="#14072a" stroke-width="2"/>'
+                f'<rect x="{cx - 3}" y="{cy - 7}" width="13" height="5" fill="#14072a"/>'
+                f'<rect x="{cx - 1}" y="{cy - 6}" width="3" height="2" fill="#01cdfe"/>'
+                f'<rect x="{cx + 5}" y="{cy - 6}" width="3" height="2" fill="#01cdfe"/>')
+    if outfit == "headphones":       # Metro: flat headphones
+        return (f'<path d="M{cx - 8} {cy - 1} A9 9.5 0 0 1 {cx + 7} {cy - 6}" fill="none" '
+                f'stroke="#1d1d1d" stroke-width="3"/>'
+                f'<rect x="{cx - 11}" y="{cy - 4}" width="7" height="9" fill="#e3008c"/>')
+    if outfit == "leaf":             # Frutiger Aero: a fresh leaf and some bubbles
+        return (f'<path d="M{cx - 1} {cy - ry + 1} Q{cx + 1} {cy - ry - 13} {cx + 11} {cy - ry - 12} '
+                f'Q{cx + 8} {cy - ry - 3} {cx - 1} {cy - ry + 1} Z" fill="#53c43f"/>'
+                f'<path d="M{cx - 1} {cy - ry + 1} Q{cx + 4} {cy - ry - 6} {cx + 9} {cy - ry - 10}" '
+                f'fill="none" stroke="#2f8a24" stroke-width="1"/>'
+                '<circle cx="22" cy="50" r="6" fill="#bfe9ff" fill-opacity="0.55" stroke="#ffffff" stroke-width="1.2"/>'
+                '<circle cx="20" cy="48" r="1.6" fill="#ffffff"/>'
+                '<circle cx="35" cy="38" r="3.5" fill="#bfe9ff" fill-opacity="0.55" stroke="#ffffff" stroke-width="1"/>')
+    return ""
+
+
+def goose_svg(state: str = "idle", color=None, bg="#020904", beak=None, outfit: str = "",
+              frame: int = 0, bread=("#c98a3d", "#f3d79e")) -> str:
+    """The mascot, GOOSE.SYS. States: idle, work, error, done, peck (frame 0/1: pecking at bread)."""
     c = color or BRAND["phosphor"]
     bk = beak or BRAND["amber"]
     o = f'<path d="M30 80 L14 70 L26 92 Z" fill="{c}"/><ellipse cx="58" cy="84" rx="34" ry="19" fill="{c}"/>'
@@ -2612,20 +2961,33 @@ def goose_svg(state: str = "idle", color=None, bg="#020904", beak=None) -> str:
         o += f'<path d="M40 82 Q58 70 78 82" fill="none" stroke="{bg}" stroke-width="3" stroke-linecap="round"/>'
     o += (f'<path d="M50 102 L50 113 M66 102 L66 113" stroke="{bk}" stroke-width="3.5"/>'
           f'<path d="M50 113 L57 113 M66 113 L73 113" stroke="{bk}" stroke-width="3.5" stroke-linecap="round"/>')
+    pose = {"work": "work", "peck": f"peck{frame % 2}"}.get(state, "up")
+    head, neck, beak_path = GOOSE_POSES[pose]
+    cx, cy, rx, ry = head
+    if state == "peck":
+        crust, crumb = bread
+        o += (f'<path d="M92 117 L92 108 Q90 102 96 101 Q102 99 108 101 Q114 102 112 108 L112 117 Z" fill="{crust}"/>'
+              f'<path d="M95 115 L95 108 Q94 104 98 104 Q102 103 106 104 Q110 105 109 108 L109 115 Z" fill="{crumb}"/>')
+        if frame % 2:
+            o += (f'<rect x="113" y="98" width="2.5" height="2.5" fill="{crust}"/>'
+                  f'<rect x="104" y="95" width="2" height="2" fill="{crumb}"/>')
+    o += (f'<path d="{neck}" fill="none" stroke="{c}" stroke-width="{10 if pose == "up" else 9.5}" '
+          f'stroke-linecap="round"/><ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" fill="{c}"/>'
+          f'<path d="{beak_path}" fill="{bk}"/>')
     if state == "work":
-        o += (f'<path d="M80 74 C90 64 94 60 96 66" fill="none" stroke="{c}" stroke-width="10" stroke-linecap="round"/>'
-              f'<ellipse cx="99" cy="72" rx="9" ry="7.5" fill="{c}"/><path d="M104 76 L110 88 L100 80 Z" fill="{bk}"/>'
-              f'<rect x="99" y="68" width="3" height="3" fill="{bg}"/>'
+        o += (f'<rect x="99" y="68" width="3" height="3" fill="{bg}"/>'
               f'<rect x="88" y="94" width="26" height="18" rx="3" fill="none" stroke="{c}" stroke-width="2.5"/>'
-              f'<rect x="93" y="104" width="8" height="3" fill="{c}"/>')
+              + (f'<rect x="93" y="104" width="8" height="3" fill="{c}"/>' if frame % 2 == 0 else
+                 f'<rect x="93" y="99" width="14" height="2.5" fill="{c}"/>'
+                 f'<rect x="93" y="104" width="5" height="3" fill="{c}"/>'))
+    elif state == "error":
+        o += (f'<path d="M85 23 L90 28 M90 23 L85 28" stroke="{bg}" stroke-width="2"/>'
+              f'<path d="M66 10 L70 22 M74 8 L74 20 M82 8 L78 20" stroke="{c}" stroke-width="2.5" stroke-linecap="round"/>')
+    elif state == "peck":
+        o += f'<rect x="{cx}" y="{cy - 4}" width="3" height="3" fill="{bg}"/>'
     else:
-        o += (f'<path d="M80 74 C86 58 82 46 84 36" fill="none" stroke="{c}" stroke-width="10" stroke-linecap="round"/>'
-              f'<ellipse cx="86" cy="28" rx="10" ry="8.5" fill="{c}"/><path d="M94 24 L110 28 L94 32 Z" fill="{bk}"/>')
-        if state == "error":
-            o += (f'<path d="M85 23 L90 28 M90 23 L85 28" stroke="{bg}" stroke-width="2"/>'
-                  f'<path d="M66 10 L70 22 M74 8 L74 20 M82 8 L78 20" stroke="{c}" stroke-width="2.5" stroke-linecap="round"/>')
-        else:
-            o += f'<rect x="86" y="24" width="3.5" height="3.5" fill="{bg}"/>'
+        o += f'<rect x="86" y="24" width="3.5" height="3.5" fill="{bg}"/>'
+    o += goose_outfit(outfit, head, c)
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">{o}</svg>'
 
 
@@ -2655,10 +3017,12 @@ def app_icon() -> QIcon:
     return icon
 
 
-def goose_pixmap(state="idle", size=96, bg=None, dpr=1.0) -> QPixmap:
-    """The goose in the current theme's colours (white goose on the modern theme)."""
-    color = T["text"] if T["key"] != "light" else "#2a2926"
-    return svg_pixmap(goose_svg(state, color, bg or T["field"]), size, dpr)
+def goose_pixmap(state="idle", size=96, bg=None, dpr=1.0, frame=0) -> QPixmap:
+    """The goose in the current theme's colours, wearing the theme's outfit."""
+    color = T.get("goose") or (T["text"] if T["key"] != "light" else "#2a2926")
+    beak = T.get("beak") or BRAND["amber"]
+    bread = (beak, T["dim"]) if T["retro"] else ("#c98a3d", "#f3d79e")
+    return svg_pixmap(goose_svg(state, color, bg or T["field"], beak, T.get("outfit", ""), frame, bread), size, dpr)
 
 
 class GooseLabel(QLabel):
@@ -2675,11 +3039,20 @@ class GooseLabel(QLabel):
     def set_state(self, state):
         if state != self.state:
             self.state = state
+            if not hasattr(self, "_anim"):
+                self._frame = 0
+                self._anim = QTimer(self, interval=380, timeout=self._tick)
+            self._anim.start() if state in ("work", "peck") else self._anim.stop()
             self.render_state()
 
+    def _tick(self):
+        self._frame += 1
+        self.render_state()
+
     def render_state(self):
-        self.setPixmap(goose_pixmap(self.state, self._size, bg=T["panel"], dpr=self.devicePixelRatioF()))
-        tips = {"idle": "GOOSE.SYS: idle", "work": "GOOSE.SYS: working…",
+        self.setPixmap(goose_pixmap(self.state, self._size, bg=T["panel"], dpr=self.devicePixelRatioF(),
+                                    frame=getattr(self, "_frame", 0)))
+        tips = {"idle": "GOOSE.SYS: idle", "work": "GOOSE.SYS: working…", "peck": "GOOSE.SYS: waiting (snack break)",
                 "error": "GOOSE.SYS: something went wrong", "done": "GOOSE.SYS: done"}
         self.setToolTip(tips.get(self.state, ""))
 
@@ -3503,6 +3876,26 @@ class ImageTab(QWidget):
         if batch and len(batch["images"]) > 1:
             m.addAction(f"Send whole batch to Stitch ({len(batch['images'])})", self.send_batch_to_stitch)
         m.addAction("Upload to DeviantArt…", self.upload_da)
+        self.win.add_phone_menu(m, self.phone_files, batch_files=self.phone_batch_files
+                                if batch and len(batch["images"]) > 1 else None)
+
+    def phone_files(self) -> list[str]:
+        im = self._current_image()
+        if not im:
+            return []
+        return [im["path"] if im.get("path") and Path(im["path"]).exists()
+                else share_temp_file(im["data"], f"novelai_{im['seed']}")]
+
+    def phone_batch_files(self) -> list[str]:
+        batch = self.batches.get(getattr(self, "current_batch_id", None)) or {"images": []}
+        return [im["path"] if im.get("path") and Path(im["path"]).exists()
+                else share_temp_file(im["data"], f"novelai_{im['seed']}") for im in batch["images"]]
+
+    def _current_image(self):
+        batch = self.batches.get(getattr(self, "current_batch_id", None))
+        if not batch or not batch["images"]:
+            return None
+        return batch["images"][min(batch.get("selected", 0), len(batch["images"]) - 1)]
 
     def send_to_stitch(self):
         if self.current_bytes:
@@ -3641,12 +4034,35 @@ class ImageTab(QWidget):
         self._anlas_before = None if local else (self.win.account_data or {}).get("anlas")
         self.step_bar.setRange(0, steps)
         self.step_bar.setValue(0)
-        self.step_bar.setFormat("Waiting for ComfyUI…" if local else "Waiting for NovelAI…")
-        self.step_bar.setVisible(self.live.isChecked())
+        self._step_label = "Waiting for ComfyUI…" if local else "Waiting for NovelAI…"
+        self.step_bar.setFormat(self._step_label)
+        self.step_bar.setVisible(True)
         self.win.busy("image", True)
-        if not self.view.has_image:
-            self.view.set_goose("work")
+        self._t0 = self._t_img = time.monotonic()
+        if not hasattr(self, "_clock"):
+            self._clock = QTimer(self, interval=100, timeout=self._tick_clock)
+        self._clock.start()
+        self._set_waiting(True)
         self.worker.start()
+
+    @staticmethod
+    def fmt_secs(t: float) -> str:
+        return f"{t:.1f} s" if t < 60 else f"{int(t // 60)}:{t % 60:04.1f}"
+
+    def _set_waiting(self, on: bool):
+        self.view.set_waiting(on, self.fmt_secs(time.monotonic() - self._t_img) if on else "")
+        self.win.busy("image_wait", on)
+
+    def _tick_clock(self):
+        """Live timers: this image, and the whole batch."""
+        now = time.monotonic()
+        img, tot = now - self._t_img, now - self._t0
+        times = self.fmt_secs(img)
+        if self._batch and self._batch["size"] > 1:
+            times += f" · batch {self.fmt_secs(tot)}"
+        self.step_bar.setFormat(f"{self._step_label}  ·  {times}")
+        if self.view.waiting:
+            self.view.set_waiting(True, self.fmt_secs(img))
 
     def stop(self):
         if self.worker:
@@ -3664,17 +4080,23 @@ class ImageTab(QWidget):
         label = f"Step {step} / {total}"
         if self._batch["size"] > 1:
             label = f"Image {idx + 1} of {self._batch['size']} · {label}"
-        self.step_bar.setFormat(label)
+        self._step_label = label
+        self._set_waiting(False)
+        self._tick_clock()
         self.info.setText("Generating…")
 
     def on_image(self, data: bytes, seed: int, idx: int):
         n = self._batch["size"]
-        if self.step_bar.isVisible():
-            self.step_bar.setValue(self.step_bar.maximum())
-            self.step_bar.setFormat(f"Done{f' · image {idx + 1} of {n}' if n > 1 else ''}")
+        now = time.monotonic()
+        secs = now - self._t_img
+        self._t_img = now
+        self.step_bar.setValue(self.step_bar.maximum())
+        more = idx + 1 < n
+        self._step_label = (f"Done · image {idx + 1} of {n} · next…" if more else
+                            f"Done{f' · image {idx + 1} of {n}' if n > 1 else ''}")
         path = self.save_auto(data, seed)
         batch = self._batch
-        batch["images"].append({"data": data, "seed": seed, "path": str(path) if path else ""})
+        batch["images"].append({"data": data, "seed": seed, "path": str(path) if path else "", "secs": secs})
         batch["selected"] = len(batch["images"]) - 1
         pix = QPixmap()
         pix.loadFromData(data)
@@ -3694,6 +4116,8 @@ class ImageTab(QWidget):
         else:
             self.history.setCurrentItem(batch["item"])   # triggers show_batch
         self.win.refresh_account(quiet=True)
+        if more:
+            self._set_waiting(True)
 
     def _update_batch_tooltip(self, batch):
         seeds = [im["seed"] for im in batch["images"]]
@@ -3723,7 +4147,8 @@ class ImageTab(QWidget):
         if multi:
             planned = batch["size"]
             done = f"{len(images)} of {planned}" if len(images) < planned else f"{len(images)}"
-            self.batch_label.setText(f"Batch · {done} images · {batch['meta']}")
+            self.batch_label.setText(f"Batch · {done} images · {batch['meta']}"
+                                     + (f" · {self.fmt_secs(batch['secs'])} total" if batch.get("secs") else ""))
         sel = min(batch.get("selected", 0), len(images) - 1)
         if images:
             self._quiet = True                   # programmatic: no static burst
@@ -3751,7 +4176,12 @@ class ImageTab(QWidget):
         self.current_bytes, self.current_seed = im["data"], im["seed"]
         pos = f"Image {i + 1} of {len(batch['images'])} · " if len(batch["images"]) > 1 else ""
         cost = batch.get("cost_text", "")
-        self.info.setText(f"{pos}Seed {im['seed']} · {batch['meta']}"
+        took = ""
+        if im.get("secs"):
+            took = f" · took {self.fmt_secs(im['secs'])}"
+            if len(batch["images"]) > 1 and batch.get("secs"):
+                took += f" (batch {self.fmt_secs(batch['secs'])})"
+        self.info.setText(f"{pos}Seed {im['seed']} · {batch['meta']}{took}"
                           + (f" · {cost}" if cost else "")
                           + (f"\nSaved to {im['path']}" if im["path"] else ""))
         self.save_btn.setEnabled(True)
@@ -3779,6 +4209,11 @@ class ImageTab(QWidget):
         self.stop_btn.setEnabled(False)
         self.step_bar.hide()
         batch = self._batch
+        if getattr(self, "_clock", None):
+            self._clock.stop()
+        self._set_waiting(False)
+        if batch is not None:
+            batch["secs"] = time.monotonic() - self._t0
         self.win.busy("image", False)
         if batch and batch["images"]:
             self.win.mascot("done", 6)
@@ -4547,12 +4982,20 @@ class StitchTab(QWidget):
         self.export_btn.clicked.connect(self.export)
         self.copy_btn = QPushButton("Copy")
         self.copy_btn.clicked.connect(self.copy)
+        self.phone_btn = QToolButton()
+        self.phone_btn.setText("Send to phone ▾")
+        self.phone_btn.setPopupMode(QToolButton.InstantPopup)
+        self.phone_menu = QMenu(self.phone_btn)
+        self.phone_menu.aboutToShow.connect(lambda: (self.phone_menu.clear(), self.win.add_phone_menu(
+            self.phone_menu, lambda: [share_temp_file(d, "stitched")] if (d := self.png_bytes()) else [])))
+        self.phone_btn.setMenu(self.phone_menu)
         self.da_btn = QPushButton("Upload to DeviantArt…")
         self.da_btn.clicked.connect(self.upload_da)
         for w in (fit, one):
             er.addWidget(w)
         er.addStretch(1)
         er.addWidget(self.copy_btn)
+        er.addWidget(self.phone_btn)
         er.addWidget(self.da_btn)
         er.addWidget(self.export_btn)
         rl.addLayout(er)
@@ -5785,7 +6228,11 @@ class MainWindow(QMainWindow):
 
     def on_theme_changed(self):
         retro = T["retro"]
+        st = T.get("style")
         names = (["[F1] IMAGES", "[F2] STORY", "[F3] CHAT", "[F4] STITCH"] if retro
+                 else ["★ IMAGES", "★ STORY", "★ CHAT", "★ STITCH"] if st == "soviet"
+                 else [fullwidth(x) for x in ("IMAGES", "STORY", "CHAT", "STITCH")] if st == "vapor"
+                 else ["images", "story", "chat", "stitch"] if st == "metro"
                  else ["🎨  Images", "📖  Story", "💬  Chat", "🧵  Stitch"])
         for i, n in enumerate(names):
             self.tabs.setTabText(i, n)
@@ -5797,7 +6244,7 @@ class MainWindow(QMainWindow):
             if gb.property("baseTitle") is None:
                 gb.setProperty("baseTitle", gb.title())
             base = gb.property("baseTitle")
-            gb.setTitle(f"[ {base.upper()} ]" if retro else base)
+            gb.setTitle(group_title(base))
         for ed in self.findChildren(QPlainTextEdit):
             ed.setCursorWidth(8 if retro else 1)
         it = self.image_tab
@@ -5837,6 +6284,39 @@ class MainWindow(QMainWindow):
     def current_status(self) -> str:
         return self.status_label.text()
 
+    # ---- KDE Connect
+    def add_phone_menu(self, m: QMenu, files_fn, batch_files=None):
+        """'Send to phone' entries: one per reachable KDE Connect device."""
+        if not kdeconnect_cli():
+            act = m.addAction("Send to phone (needs KDE Connect)")
+            act.setEnabled(False)
+            return
+        try:
+            devs = kdeconnect_devices()
+        except ApiError as e:
+            act = m.addAction("Send to phone — KDE Connect not answering")
+            act.setToolTip(str(e))
+            act.setEnabled(False)
+            return
+        if not devs:
+            act = m.addAction("Send to phone — no device connected")
+            act.setEnabled(False)
+            return
+        for did, name in devs:
+            m.addAction(f"Send to {name} (KDE Connect)", lambda d=did, n=name: self.send_to_phone(d, n, files_fn()))
+            if batch_files:
+                m.addAction(f"Send whole batch to {name}", lambda d=did, n=name: self.send_to_phone(d, n, batch_files()))
+
+    def send_to_phone(self, device_id, name, paths):
+        if not paths:
+            return
+        self.status(f"Sending {len(paths)} image(s) to {name}…")
+        w = CallWorker(kdeconnect_send, device_id, paths)
+        self._kde_worker = w
+        w.result.connect(lambda _r: self.flash(f"Sent {len(paths)} image(s) to {name}."))
+        w.failed.connect(lambda m: self.error("KDE Connect", m))
+        w.start()
+
     # ---- the goose
     def busy(self, key: str, on: bool):
         """Mark a job (generation, upload, download…) as running or finished."""
@@ -5853,7 +6333,7 @@ class MainWindow(QMainWindow):
     def _goose_settle(self):
         if self._goose_timer.isActive():
             return
-        self.goose.set_state("work" if self._busy else "idle")
+        self.goose.set_state(("peck" if "image_wait" in self._busy else "work") if self._busy else "idle")
 
     def error(self, title, msg):
         self.status("Error — see message.")
@@ -6013,7 +6493,7 @@ def apply_theme(app: QApplication, key: str):
     for role in (QPalette.Text, QPalette.ButtonText, QPalette.WindowText):
         p.setColor(QPalette.Disabled, role, qc("dim"))
     app.setPalette(p)
-    app.setStyleSheet(retro_qss() if T["retro"] else modern_qss())
+    app.setStyleSheet(retro_qss() if T["retro"] else modern_qss() + themed_qss())
 
 
 def _data_home() -> Path:

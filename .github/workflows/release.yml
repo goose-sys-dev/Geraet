@@ -89,12 +89,8 @@ jobs:
         if: steps.v.outputs.exists == 'false'
         run: |
           cd dist
-          cp Geraet NovelAI-Desktop               # old name, for v1.6.x updaters
-          sha256sum NovelAI-Desktop > NovelAI-Desktop.sha256
           # release notes = this version's section of CHANGELOG.md
           awk -v v="## ${{ steps.v.outputs.version }}" '$0==v{on=1;next} /^## /{on=0} on' ../CHANGELOG.md > notes.md
-          printf '\n**Files**\n- `Geraet`: the app. New install: download, `chmod +x`, run it once.\n- `NovelAI-Desktop`: same file under the old name, for v1.6.x updaters.\n' >> notes.md
-          if [ -f Geraet.apk ]; then printf -- '- `Geraet.apk`: the Android app. Open it on your phone or tablet to install.\n' >> notes.md; fi
           cat notes.md
 
       - name: Publish release
@@ -106,7 +102,7 @@ jobs:
           v="v${{ steps.v.outputs.version }}"
           gh release create "$v" --target "$GITHUB_SHA" --title "Gerät ${{ steps.v.outputs.version }}" \
             --notes-file notes.md --latest \
-            Geraet Geraet.sha256 NovelAI-Desktop NovelAI-Desktop.sha256 $(ls Geraet.apk Geraet.apk.sha256 2>/dev/null)
+            Geraet Geraet.sha256 $(ls Geraet.apk Geraet.apk.sha256 2>/dev/null)
 
       - name: Add APK to existing release
         if: steps.v.outputs.needs_apk == 'true' && steps.apk.outputs.built == 'true'
