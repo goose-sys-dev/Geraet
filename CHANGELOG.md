@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0
+- **References** (NovelAI, V4.5): Precise Reference keeps a character, a style, or both; Vibe Transfer borrows an image's overall feel. Add images in the Images tab's References box, or right-click any result → *Use as reference*. Costs show on the Generate button: about 5 Anlas per image per Precise Reference; 2 Anlas once per new vibe (encoded vibes are cached and reused free). NovelAI hasn't enabled either for V5 yet.
+- **Local engine with LoRAs**: connect Gerät to ComfyUI running on your PC (Settings → Local engine). Your checkpoints appear in the model list as *Local · …*, with a LoRAs box to stack LoRAs at any weight, CLIP skip, live previews, img2img and batches. No Anlas.
+- **Browse Civitai** for LoRAs (filtered by base model, mature results off by default), see trigger words, and download straight into ComfyUI's LoRA folder. *+tags* adds a LoRA's trigger words to your prompt.
+- Android: References and the local engine too (point it at your PC's address; LoRA downloads happen on the desktop).
+
 ## 2.0.0
 - **Gerät for Android**, phones and tablets: Images (live preview, Anlas cost, batches, zoom, tag suggestions, img2img, characters), Story, Chat, Stitch and DeviantArt upload, in the same retro themes with GOOSE.SYS. Phones get one scrolling page; tablets get the two-pane desktop layout.
 - Images save to Pictures/NovelAI and can be shared to other apps.

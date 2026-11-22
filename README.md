@@ -38,6 +38,10 @@
 
 **DeviantArt**: upload to Sta.sh or publish to your gallery through DeviantArt's official API, with DeviantArt's own tag suggestions as you type. Uploads are always labelled as AI-generated, with the NoAI opt-out on by default.
 
+**References**: NovelAI's Precise Reference (keep a character and/or style) and Vibe Transfer, with the extra Anlas shown before you generate. V4.5 only for now.
+
+**Local engine + LoRAs**: run your own checkpoints with any LoRAs from Civitai through ComfyUI, PixAI-style, on your own GPU. Browse and download LoRAs from inside the app. See [Local engine](#local-engine-comfyui).
+
 **Look**: retro phosphor-green or amber terminal themes (with scanlines, a boot screen and CRT static between batch images), or modern dark / light. GOOSE.SYS lives in the status bar and reacts to what's going on.
 
 ## Install
@@ -50,6 +54,26 @@
 3. It offers to install itself into your app menu. Click **Install & restart**.
 
 It lives in `~/.local/share/geraet/` and appears in the menu as **Gerät**. To remove it, run `~/.local/share/geraet/Geraet --uninstall`. Your settings stay in `~/.config/geraet/` until you delete them.
+
+## Local engine (ComfyUI)
+
+NovelAI can't load third-party LoRAs, so Gerät can also drive [ComfyUI](https://github.com/comfyanonymous/ComfyUI) on your own PC. It needs a graphics card with roughly 8 GB of VRAM or more for SDXL-class models (Illustrious, NoobAI, Pony).
+
+One-time setup on Bazzite (everything lives in your home folder):
+
+```bash
+git clone https://github.com/comfyanonymous/ComfyUI ~/ComfyUI
+cd ~/ComfyUI && python3 -m venv venv && source venv/bin/activate
+# install PyTorch for your GPU (NVIDIA or AMD): copy the pip command from ComfyUI's README
+pip install -r requirements.txt
+```
+
+1. Put a checkpoint (`.safetensors`) in `~/ComfyUI/models/checkpoints`. Illustrious- or NoobAI-based models suit anime LoRAs.
+2. Start it: `cd ~/ComfyUI && source venv/bin/activate && python main.py --listen --preview-method auto`. `--listen` lets your phone connect; `--preview-method auto` gives live previews.
+3. In Gerät: Settings → **Local engine**: tick *Use the local engine*, leave the address as `http://127.0.0.1:8188`, set **LoRA folder** to `~/ComfyUI/models/loras`, press **Test**.
+4. Pick a **Local · …** model in the Images tab. The LoRAs box appears: **Browse Civitai…** to find and download LoRAs (some need a free Civitai API key in Settings), then set each one's weight. **+tags** adds its trigger words.
+
+On Android, use your PC's network address instead (for example `http://192.168.1.20:8188`; on Bazzite, `ip -4 addr` shows it). Both devices must be on the same network.
 
 ## Android
 

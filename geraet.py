@@ -56,10 +56,14 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
+    ("2.1.0", ["References: NovelAI's Precise Reference (character / style) and Vibe Transfer — add images in the "
+               "Images tab or right-click any result → Use as reference",
+               "Local engine: run your own checkpoints with LoRAs through ComfyUI (Settings → Local engine)",
+               "Browse Civitai for LoRAs and download them in one click, trigger words included"]),
     ("2.0.0", ["Gerät for Android: the same app on phones and tablets (Images, Story, Chat, Stitch, DeviantArt, updates) — "
                "Geraet.apk is attached to each release"]),
     ("1.9.0", ["DeviantArt tag suggestions in the upload window's Tags box (re-link DeviantArt once to turn them on)"]),
