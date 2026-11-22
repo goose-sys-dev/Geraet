@@ -1,8 +1,20 @@
-# Gerät
+<p align="center">
+  <img src="assets/logo.svg" width="128" alt="Gerät logo: a small radio-style unit with a terminal screen, speaker grille and two status lamps">
+</p>
 
-A native Linux desktop client for [NovelAI](https://novelai.net), built for Bazzite (works on any modern x86-64 Linux). One file, nothing to install alongside it.
+<h1 align="center">Gerät</h1>
 
-*Gerät* (German: "device, apparatus") was previously called **NovelAI Desktop**.
+<p align="center">A native Linux desktop client for <a href="https://novelai.net">NovelAI</a>, built for Bazzite (works on any modern x86-64 Linux).<br>One file, nothing to install alongside it.</p>
+
+<p align="center">
+  <img src="assets/goose-idle.svg" width="72" alt="GOOSE.SYS idle">
+  <img src="assets/goose-work.svg" width="72" alt="GOOSE.SYS working">
+  <img src="assets/goose-error.svg" width="72" alt="GOOSE.SYS error">
+  <img src="assets/goose-done.svg" width="72" alt="GOOSE.SYS done"><br>
+  <sub>Meet <b>GOOSE.SYS</b>, the mascot: idle, working, error, done.</sub>
+</p>
+
+*Gerät* (German: "device, apparatus") was previously called **NovelAI Desktop**. The logo is the unit itself: a little radio with a phosphor screen, a speaker grille and two status lamps that double as the umlaut.
 
 > Unofficial. Not affiliated with Anlatan / NovelAI. You need your own NovelAI subscription.
 
@@ -26,7 +38,7 @@ A native Linux desktop client for [NovelAI](https://novelai.net), built for Bazz
 
 **DeviantArt**: upload to Sta.sh or publish to your gallery through DeviantArt's official API. Uploads are always labelled as AI-generated, with the NoAI opt-out on by default.
 
-**Look**: retro phosphor-green or amber terminal themes (with scanlines, a boot screen and CRT static between batch images), or modern dark / light.
+**Look**: retro phosphor-green or amber terminal themes (with scanlines, a boot screen and CRT static between batch images), or modern dark / light. GOOSE.SYS lives in the status bar and reacts to what's going on.
 
 ## Install
 

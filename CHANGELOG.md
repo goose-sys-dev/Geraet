@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.0
+- New logo: the Gerät unit (screen, speaker grille, two status lamps). Proper app icons from 16 px to 256 px, plus a scalable one.
+- Meet **GOOSE.SYS**, the mascot: in the status bar (idle / working / done / error), the empty image viewer, error messages, "What's new" and the boot screen.
+- The Stitch tab's empty viewer now explains how to add images.
+
 ## 1.7.0
 - **Renamed to Gerät** (was NovelAI Desktop). Settings, prompts, tokens and the DeviantArt link carry over automatically; the old menu entry is replaced.
 - Updates now come from this repo's GitHub Releases.

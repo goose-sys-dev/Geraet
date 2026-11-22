@@ -56,10 +56,12 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
+    ("1.8.0", ["New logo: the Gerät unit", "Meet GOOSE.SYS, the mascot — in the status bar, the image viewer, "
+               "error messages and the boot screen"]),
     ("1.7.0", ["NovelAI Desktop is now called Gerät — your settings, prompts and DeviantArt link carry over",
                "Updates now come from your private GitHub repo"]),
     ("1.6.1", ["Updates from a private GitHub repo (with a read-only token)"]),
@@ -1118,22 +1120,30 @@ class TerminalCursor(QLabel):
         self.setStyleSheet("" if self._on else "color: transparent;")
 
 
+VIEWER_HINT = ("Your images will appear here.\n\nWrite a prompt and press Generate (Ctrl+Enter).\n\n"
+               "Scroll to zoom · drag to move · double-click for 100%")
+STITCH_HINT = ("Your stitched image will appear here.\n\nRight-click images on the Images tab → Send to Stitch,\n"
+               "or add files on the left.")
+
+
 class ZoomView(QGraphicsView):
     """Image viewer: fits to the window by default; wheel to zoom at the cursor,
     drag to pan, double-click to toggle between fit and 100%."""
     zoomChanged = Signal(float)
     MIN_ZOOM, MAX_ZOOM = 0.05, 16.0
 
-    def __init__(self):
+    def __init__(self, hint: str = VIEWER_HINT):
         super().__init__()
+        self.hint = hint
         self.setScene(QGraphicsScene(self))
         self.item = QGraphicsPixmapItem()
         self.item.setTransformationMode(Qt.SmoothTransformation)
         self.scene().addItem(self.item)
-        self.placeholder = self.scene().addText(
-            "Your images will appear here.\n\nWrite a prompt and press Generate (Ctrl+Enter).\n\n"
-            "Scroll to zoom · drag to move · double-click for 100%")
+        self.placeholder = self.scene().addText(self.hint)
         self.placeholder.setDefaultTextColor(qc("dim"))
+        self.goose = QGraphicsPixmapItem()
+        self.scene().addItem(self.goose)
+        self.goose_state = "idle"
         self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
@@ -1153,17 +1163,32 @@ class ZoomView(QGraphicsView):
         f = QFont(RETRO_DISPLAY if T["retro"] else self.font().family())
         f.setPixelSize(22 if T["retro"] else 14)
         self.placeholder.setFont(f)
-        txt = ("Your images will appear here.\n\nWrite a prompt and press Generate (Ctrl+Enter).\n\n"
-               "Scroll to zoom · drag to move · double-click for 100%")
+        txt = self.hint
         self.placeholder.setPlainText(txt.upper() + "\n\n> _"
                                       if T["retro"] else txt)
+        self.set_goose(self.goose_state)
         # colour table for static: black → theme phosphor (retro) or black → white
         tint = qc("bright") if T["retro"] else QColor("#ffffff")
         self._noise_table = [QColor(tint.red() * i // 255, tint.green() * i // 255,
                                     tint.blue() * i // 255).rgb() for i in range(256)]
         if not self.has_image:
-            self.scene().setSceneRect(self.placeholder.sceneBoundingRect())
+            self.scene().setSceneRect(self._placeholder_rect())
         self.viewport().update()
+
+    def set_goose(self, state: str):
+        """The goose above the placeholder text: idle, work (waiting for the first image) or error."""
+        self.goose_state = state
+        size = 120
+        self.goose.setPixmap(goose_pixmap(state, size, bg=T["field"], dpr=self.devicePixelRatioF()))
+        pr = self.placeholder.boundingRect()
+        self.goose.setPos(pr.width() / 2 - size / 2, -size - 12)
+        self.goose.setVisible(not self.has_image)
+        if not self.has_image:
+            self.scene().setSceneRect(self._placeholder_rect())
+            self.centerOn(self._placeholder_rect().center())
+
+    def _placeholder_rect(self):
+        return self.placeholder.sceneBoundingRect().united(self.goose.sceneBoundingRect())
 
     # ---- CRT static
     def play_static(self, duration=0.36):
@@ -1233,6 +1258,7 @@ class ZoomView(QGraphicsView):
         first = not self.has_image
         self.has_image = True
         self.placeholder.hide()
+        self.goose.hide()
         self.item.setPixmap(pix)
         scale = 1.0
         if logical_size and pix.width() > 0:
@@ -1249,7 +1275,8 @@ class ZoomView(QGraphicsView):
         self.has_image = False
         self.item.setPixmap(QPixmap())
         self.placeholder.show()
-        self.scene().setSceneRect(self.placeholder.sceneBoundingRect())
+        self.goose.show()
+        self.scene().setSceneRect(self._placeholder_rect())
         self.resetTransform()
         self.fit()
 
@@ -1262,7 +1289,7 @@ class ZoomView(QGraphicsView):
         if self.has_image:
             self.fitInView(self.item, Qt.KeepAspectRatio)
         else:
-            self.centerOn(self.placeholder)
+            self.centerOn(self._placeholder_rect().center())
         self._update_sampling()
         self.zoomChanged.emit(self.zoom())
 
@@ -1589,43 +1616,118 @@ def labelled(text):
     return lab
 
 
-def make_icon_pixmap(size=256) -> QPixmap:
-    """Draws the app icon (a quill over a gradient tile) so nothing external is needed."""
-    pix = QPixmap(size, size)
-    pix.fill(Qt.transparent)
-    p = QPainter(pix)
+# ----------------------------------------------------------------------------
+# Brand: the Gerät unit (logo) and the goose (mascot). Same shapes as the logo sheet.
+# ----------------------------------------------------------------------------
+
+BRAND = {"phosphor": "#5dff8f", "amber": "#ffb33d", "body": "#ebe7df", "screen": "#06120a", "grille": "#2a2926"}
+
+
+def unit_svg(small: bool = False, phosphor=None, body=None, screen=None, grille=None, amber=None) -> str:
+    """The logo: a radio-style unit with a phosphor screen, speaker grille and two status
+    lamps on top (they double as the umlaut). Small sizes drop the grille and enlarge the prompt."""
+    c = phosphor or BRAND["phosphor"]
+    am = amber or BRAND["amber"]
+    body, screen, grille = body or BRAND["body"], screen or BRAND["screen"], grille or BRAND["grille"]
+    o = f'<rect x="0" y="0" width="100" height="100" rx="20" fill="{body}"/>'
+    o += f'<circle cx="30" cy="16" r="5.5" fill="{c}"/><circle cx="44" cy="16" r="5.5" fill="{am}"/>'
+    if small:
+        o += f'<rect x="14" y="28" width="72" height="56" rx="7" fill="{screen}"/>'
+        x, y, k = 26, 46, 1.4
+    else:
+        o += f'<rect x="14" y="28" width="46" height="56" rx="7" fill="{screen}"/>'
+        x, y, k = 22, 48, 1.0
+    o += (f'<path d="M{x} {y} L{x+8*k} {y+7*k} L{x} {y+14*k}" fill="none" stroke="{c}" '
+          f'stroke-width="{4*k}" stroke-linecap="square"/>'
+          f'<rect x="{x+12*k}" y="{y+10*k}" width="{12*k}" height="{5*k}" fill="{c}"/>')
+    if not small:
+        o += "".join(f'<circle cx="{gx}" cy="{gy}" r="2.9" fill="{grille}"/>'
+                     for gy in (34, 45.5, 57, 68.5, 80) for gx in (70, 79, 88))
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">{o}</svg>'
+
+
+def goose_svg(state: str = "idle", color=None, bg="#020904", beak=None) -> str:
+    """The mascot, GOOSE.SYS. States: idle, work, error, done."""
+    c = color or BRAND["phosphor"]
+    bk = beak or BRAND["amber"]
+    o = f'<path d="M30 80 L14 70 L26 92 Z" fill="{c}"/><ellipse cx="58" cy="84" rx="34" ry="19" fill="{c}"/>'
+    if state == "done":
+        o += f'<path d="M48 72 L38 44 L62 66 Z" fill="{c}"/>'
+    else:
+        o += f'<path d="M40 82 Q58 70 78 82" fill="none" stroke="{bg}" stroke-width="3" stroke-linecap="round"/>'
+    o += (f'<path d="M50 102 L50 113 M66 102 L66 113" stroke="{bk}" stroke-width="3.5"/>'
+          f'<path d="M50 113 L57 113 M66 113 L73 113" stroke="{bk}" stroke-width="3.5" stroke-linecap="round"/>')
+    if state == "work":
+        o += (f'<path d="M80 74 C90 64 94 60 96 66" fill="none" stroke="{c}" stroke-width="10" stroke-linecap="round"/>'
+              f'<ellipse cx="99" cy="72" rx="9" ry="7.5" fill="{c}"/><path d="M104 76 L110 88 L100 80 Z" fill="{bk}"/>'
+              f'<rect x="99" y="68" width="3" height="3" fill="{bg}"/>'
+              f'<rect x="88" y="94" width="26" height="18" rx="3" fill="none" stroke="{c}" stroke-width="2.5"/>'
+              f'<rect x="93" y="104" width="8" height="3" fill="{c}"/>')
+    else:
+        o += (f'<path d="M80 74 C86 58 82 46 84 36" fill="none" stroke="{c}" stroke-width="10" stroke-linecap="round"/>'
+              f'<ellipse cx="86" cy="28" rx="10" ry="8.5" fill="{c}"/><path d="M94 24 L110 28 L94 32 Z" fill="{bk}"/>')
+        if state == "error":
+            o += (f'<path d="M85 23 L90 28 M90 23 L85 28" stroke="{bg}" stroke-width="2"/>'
+                  f'<path d="M66 10 L70 22 M74 8 L74 20 M82 8 L78 20" stroke="{c}" stroke-width="2.5" stroke-linecap="round"/>')
+        else:
+            o += f'<rect x="86" y="24" width="3.5" height="3.5" fill="{bg}"/>'
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">{o}</svg>'
+
+
+def svg_pixmap(svg_text: str, size: int, dpr: float = 1.0) -> QPixmap:
+    from PySide6.QtSvg import QSvgRenderer
+    from PySide6.QtCore import QByteArray
+    px = max(1, round(size * dpr))
+    img = QImage(px, px, QImage.Format_ARGB32_Premultiplied)
+    img.fill(Qt.transparent)
+    p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
-    grad = QLinearGradient(0, 0, size, size)
-    grad.setColorAt(0, QColor("#2b2f6b"))
-    grad.setColorAt(1, QColor("#7a3fb0"))
-    path = QPainterPath()
-    path.addRoundedRect(size * 0.04, size * 0.04, size * 0.92, size * 0.92, size * 0.2, size * 0.2)
-    p.fillPath(path, grad)
-    # quill
-    q = QPainterPath()
-    q.moveTo(size * 0.72, size * 0.18)
-    q.cubicTo(size * 0.40, size * 0.24, size * 0.28, size * 0.52, size * 0.30, size * 0.74)
-    q.cubicTo(size * 0.50, size * 0.70, size * 0.70, size * 0.48, size * 0.72, size * 0.18)
-    p.fillPath(q, QColor("#f5e9c8"))
-    pen = p.pen()
-    pen.setColor(QColor("#f5e9c8"))
-    pen.setWidthF(size * 0.03)
-    pen.setCapStyle(Qt.RoundCap)
-    p.setPen(pen)
-    p.drawLine(int(size * 0.30), int(size * 0.74), int(size * 0.22), int(size * 0.84))
-    # sparkle
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor("#ffd36b"))
-    s = QPainterPath()
-    cx, cy, r = size * 0.70, size * 0.70, size * 0.11
-    s.moveTo(cx, cy - r)
-    s.quadTo(cx, cy, cx + r, cy)
-    s.quadTo(cx, cy, cx, cy + r)
-    s.quadTo(cx, cy, cx - r, cy)
-    s.quadTo(cx, cy, cx, cy - r)
-    p.drawPath(s)
+    QSvgRenderer(QByteArray(svg_text.encode("utf-8"))).render(p)
     p.end()
+    pix = QPixmap.fromImage(img)
+    pix.setDevicePixelRatio(dpr)
     return pix
+
+
+def make_icon_pixmap(size=256) -> QPixmap:
+    return svg_pixmap(unit_svg(small=size <= 32), size)
+
+
+def app_icon() -> QIcon:
+    icon = QIcon()
+    for sz in (16, 24, 32, 48, 64, 128, 256):
+        icon.addPixmap(make_icon_pixmap(sz))
+    return icon
+
+
+def goose_pixmap(state="idle", size=96, bg=None, dpr=1.0) -> QPixmap:
+    """The goose in the current theme's colours (white goose on the modern theme)."""
+    color = T["text"] if T["key"] != "light" else "#2a2926"
+    return svg_pixmap(goose_svg(state, color, bg or T["field"]), size, dpr)
+
+
+class GooseLabel(QLabel):
+    """The little status-bar goose: idle, working, error or done."""
+
+    def __init__(self, size=22):
+        super().__init__()
+        self._size = size
+        self.state = "idle"
+        self.setFixedSize(size + 6, size)
+        self.setAlignment(Qt.AlignCenter)
+        self.render_state()
+
+    def set_state(self, state):
+        if state != self.state:
+            self.state = state
+            self.render_state()
+
+    def render_state(self):
+        self.setPixmap(goose_pixmap(self.state, self._size, bg=T["panel"], dpr=self.devicePixelRatioF()))
+        tips = {"idle": "GOOSE.SYS: idle", "work": "GOOSE.SYS: working…",
+                "error": "GOOSE.SYS: something went wrong", "done": "GOOSE.SYS: done"}
+        self.setToolTip(tips.get(self.state, ""))
+
 
 
 # ----------------------------------------------------------------------------
@@ -2303,6 +2405,9 @@ class ImageTab(QWidget):
         self.step_bar.setValue(0)
         self.step_bar.setFormat("Waiting for NovelAI…")
         self.step_bar.setVisible(self.live.isChecked())
+        self.win.busy("image", True)
+        if not self.view.has_image:
+            self.view.set_goose("work")
         self.worker.start()
 
     def stop(self):
@@ -2427,6 +2532,8 @@ class ImageTab(QWidget):
         self.fit_btn.setDown(False)
 
     def on_failed(self, msg):
+        if not self.view.has_image:
+            self.view.set_goose("error")
         self.win.error("Image generation failed", msg)
 
     def on_finished(self):
@@ -2434,6 +2541,11 @@ class ImageTab(QWidget):
         self.stop_btn.setEnabled(False)
         self.step_bar.hide()
         batch = self._batch
+        self.win.busy("image", False)
+        if batch and batch["images"]:
+            self.win.mascot("done", 6)
+        elif not self.view.has_image and self.view.goose_state == "work":
+            self.view.set_goose("idle")
         # If we stopped mid-preview, put the last finished image back.
         cur = self.history.currentItem()
         if cur:
@@ -2755,6 +2867,7 @@ class StoryTab(QWidget):
         cur.movePosition(QTextCursor.End)
         self.gen_start = cur.position()
         self.gen_len = 0
+        self.win.busy("story", True)
         self.worker = StreamWorker(token, f"{TEXT_BASE}/oa/v1/completions", body)
         self.worker.chunk.connect(self.on_chunk)
         self.worker.failed.connect(lambda m: self.win.error("Text generation failed", m))
@@ -2779,6 +2892,9 @@ class StoryTab(QWidget):
         cur.movePosition(QTextCursor.End)
         self.editor.setTextCursor(cur)
         self.editor.setCurrentCharFormat(QTextCharFormat())
+        self.win.busy("story", False)
+        if self.gen_len > 0:
+            self.win.mascot("done", 4)
         self.win.status("Ready.")
         self.update_buttons()
         self.store_settings()
@@ -3013,6 +3129,7 @@ class ChatTab(QWidget):
         self.render()
         self.store_settings()
         self.win.cfg.save()
+        self.win.busy("chat", True)
         self.worker = StreamWorker(token, f"{TEXT_BASE}/oa/v1/chat/completions", body, chat=True)
         self.worker.chunk.connect(self.on_chunk)
         self.worker.status.connect(self.win.status)
@@ -3030,6 +3147,7 @@ class ChatTab(QWidget):
     def on_finished(self):
         if self.messages and self.messages[-1]["role"] == "assistant" and not self.messages[-1]["content"]:
             self.messages.pop()
+        self.win.busy("chat", False)
         self.render()
         self.win.status("Ready.")
         self.update_buttons()
@@ -3176,7 +3294,7 @@ class StitchTab(QWidget):
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        self.view = ZoomView()
+        self.view = ZoomView(STITCH_HINT)
         rl.addWidget(self.view, 1)
         self.info = QLabel("")
         self.info.setObjectName("dim")
@@ -3667,6 +3785,7 @@ class DeviantArtUploadDialog(QDialog):
         self.win.cfg.set("da_noai", self.noai.isChecked())
         self.go.setEnabled(False)
         self.status.setText("Uploading…")
+        self.win.busy("deviantart", True)
         self._w = CallWorker(da_upload, self.account, self.png, self.filename, meta)
         self._w.result.connect(self.on_done)
         self._w.failed.connect(self.on_fail)
@@ -3674,6 +3793,8 @@ class DeviantArtUploadDialog(QDialog):
 
     def on_done(self, res):
         self._w = None
+        self.win.busy("deviantart", False)
+        self.win.mascot("done", 6)
         url = html.escape(res["url"])
         what = "Published" if res["published"] else "Saved to Sta.sh"
         self.status.setText(f"✅ {what}: <a href='{url}'>{url}</a>")
@@ -3683,6 +3804,8 @@ class DeviantArtUploadDialog(QDialog):
 
     def on_fail(self, msg):
         self._w = None
+        self.win.busy("deviantart", False)
+        self.win.mascot("error", 8)
         self.status.setText(f"❌ {html.escape(msg)}")
         self.validate()
 
@@ -3944,6 +4067,7 @@ class Updater(QObject):
         box.setWindowTitle("What's new")
         box.setTextFormat(Qt.RichText)
         box.setText(head + body)
+        box.setIconPixmap(goose_pixmap("done", 88, bg=T["bg"], dpr=self.win.devicePixelRatioF()))
         box.exec()
 
     def startup(self):
@@ -4086,6 +4210,7 @@ class Updater(QObject):
                          f"(you have v{VERSION}).<br><br>{notes}", "Download, install && restart"):
             return
         self._downloading = True
+        self.win.busy("update", True)
         dlg = QProgressDialog("Downloading update…", "Cancel", 0, 100, self.win)
         dlg.setWindowTitle("Updating")
         dlg.setMinimumDuration(0)
@@ -4109,12 +4234,14 @@ class Updater(QObject):
 
         def ok(path):
             dlg.close()
+            self.win.busy("update", False)
             self._downloading = False
             self.busy = False
             self._install_and_restart(path, cleanup=True)
 
         def fail(m):
             dlg.close()
+            self.win.busy("update", False)
             self._downloading = False
             self.busy = False
             self.win.error("Update failed", m)
@@ -4220,6 +4347,13 @@ class BootScreen(QWidget):
         f.setPixelSize(26)
         p.setFont(f)
         p.setPen(qc("text"))
+        if not hasattr(self, "_logo"):
+            dpr = self.devicePixelRatioF()
+            self._logo = svg_pixmap(unit_svg(), 120, dpr)
+            self._goose = goose_pixmap("idle", 150, bg=T["bg"], dpr=dpr)
+        p.drawPixmap(self.width() - 40 - 120, 40, self._logo)
+        if self.chars >= self.total:
+            p.drawPixmap(self.width() - 40 - 150, self.height() - 40 - 150, self._goose)
         x, y, lh = 40, 60, 30
         left = self.chars
         for line in self.lines:
@@ -4240,7 +4374,8 @@ class MainWindow(QMainWindow):
         self.account_data: dict = {}
         self._workers: list[QThread] = []
         self.setWindowTitle(f"{APP_NAME} {VERSION}")
-        self.setWindowIcon(QIcon(make_icon_pixmap()))
+        self.setWindowIcon(app_icon())
+        self._busy: set = set()
         self.resize(*cfg.get("window_size", [1280, 820]))
 
         self.tabs = QTabWidget()
@@ -4265,6 +4400,9 @@ class MainWindow(QMainWindow):
         self.status_cursor = TerminalCursor()
         sb = self.statusBar()
         sb.setSizeGripEnabled(True)
+        self.goose = GooseLabel(22)
+        self._goose_timer = QTimer(self, singleShot=True, timeout=self._goose_settle)
+        sb.addWidget(self.goose)
         sb.addWidget(self.status_prefix)
         sb.addWidget(self.status_label)
         sb.addWidget(self.status_cursor, 1)
@@ -4342,6 +4480,7 @@ class MainWindow(QMainWindow):
         it.batch_strip.setStyleSheet(strip_style())
         it.view.restyle()
         self.stitch_tab.view.restyle()
+        self.goose.render_state()
         for batch in it.batches.values():
             if batch.get("item") is not None and batch.get("thumb") is not None:
                 batch["item"].setIcon(badge_icon(batch["thumb"], len(batch["images"]), 84))
@@ -4373,9 +4512,32 @@ class MainWindow(QMainWindow):
     def current_status(self) -> str:
         return self.status_label.text()
 
+    # ---- the goose
+    def busy(self, key: str, on: bool):
+        """Mark a job (generation, upload, download…) as running or finished."""
+        (self._busy.add if on else self._busy.discard)(key)
+        if on:
+            self._goose_timer.stop()
+        self._goose_settle()
+
+    def mascot(self, state: str, hold: float = 6.0):
+        """Show 'done' or 'error' for a few seconds, then go back to working/idle."""
+        self.goose.set_state(state)
+        self._goose_timer.start(int(hold * 1000))
+
+    def _goose_settle(self):
+        if self._goose_timer.isActive():
+            return
+        self.goose.set_state("work" if self._busy else "idle")
+
     def error(self, title, msg):
         self.status("Error — see message.")
-        QMessageBox.warning(self, title, msg)
+        self.mascot("error", 10)
+        box = QMessageBox(self)
+        box.setWindowTitle(title)
+        box.setText(msg)
+        box.setIconPixmap(goose_pixmap("error", 88, bg=T["bg"], dpr=self.devicePixelRatioF()))
+        box.exec()
 
     def require_token(self) -> str | None:
         tok = self.cfg.get("token", "").strip()
@@ -4440,10 +4602,16 @@ class MainWindow(QMainWindow):
 
     def about(self):
         where = current_exe() if is_frozen() else Path(__file__).resolve()
-        QMessageBox.about(self, f"About {APP_NAME}",
-                          f"<b>{APP_NAME}</b> v{VERSION}<br>Running from: <code>{html.escape(str(where))}</code><br><br>An unofficial desktop client for "
-                          "NovelAI image and text generation (formerly “NovelAI Desktop”).<br>Not affiliated with Anlatan/NovelAI.<br><br>"
-                          f"Settings file: <code>{self.cfg.path}</code>")
+        box = QMessageBox(self)
+        box.setWindowTitle(f"About {APP_NAME}")
+        box.setTextFormat(Qt.RichText)
+        box.setIconPixmap(svg_pixmap(unit_svg(), 96, self.devicePixelRatioF()))
+        box.setText(f"<b>{APP_NAME}</b> v{VERSION}<br>Running from: <code>{html.escape(str(where))}</code><br><br>"
+                    "An unofficial desktop client for NovelAI image and text generation "
+                    "(formerly “NovelAI Desktop”).<br>Not affiliated with Anlatan/NovelAI.<br>"
+                    "Mascot: GOOSE.SYS.<br><br>"
+                    f"Settings file: <code>{self.cfg.path}</code>")
+        box.exec()
 
     def install_menu_entry(self):
         try:
@@ -4547,9 +4715,14 @@ def install_desktop_entry() -> str:
 
 def write_desktop_entry(exec_line: str) -> Path:
     data = _data_home()
-    icon_dir = data / "icons" / "hicolor" / "256x256" / "apps"
-    icon_dir.mkdir(parents=True, exist_ok=True)
-    make_icon_pixmap(256).save(str(icon_dir / f"{APP_ID}.png"), "PNG")
+    for sz in (16, 24, 32, 48, 64, 128, 256):
+        icon_dir = data / "icons" / "hicolor" / f"{sz}x{sz}" / "apps"
+        icon_dir.mkdir(parents=True, exist_ok=True)
+        make_icon_pixmap(sz).save(str(icon_dir / f"{APP_ID}.png"), "PNG")
+    sc = data / "icons" / "hicolor" / "scalable" / "apps"
+    sc.mkdir(parents=True, exist_ok=True)
+    (sc / f"{APP_ID}.svg").write_text(unit_svg(), "utf-8")
+    os.system(f'gtk-update-icon-cache -f -t "{data / "icons" / "hicolor"}" >/dev/null 2>&1')
     apps = data / "applications"
     apps.mkdir(parents=True, exist_ok=True)
     desktop = apps / f"{APP_ID}.desktop"
@@ -4573,8 +4746,9 @@ def write_desktop_entry(exec_line: str) -> Path:
 def uninstall_desktop_entry() -> str:
     data = _data_home()
     removed = []
-    for p in (data / "applications" / f"{APP_ID}.desktop",
-              data / "icons" / "hicolor" / "256x256" / "apps" / f"{APP_ID}.png"):
+    icons = [data / "icons" / "hicolor" / f"{z}x{z}" / "apps" / f"{APP_ID}.png" for z in (16, 24, 32, 48, 64, 128, 256)]
+    icons.append(data / "icons" / "hicolor" / "scalable" / "apps" / f"{APP_ID}.svg")
+    for p in [data / "applications" / f"{APP_ID}.desktop", *icons]:
         if p.exists():
             p.unlink()
             removed.append(str(p))
