@@ -72,13 +72,11 @@ Or run it directly with `python3 geraet.py` (needs PySide6). The bundled fonts a
 
 ## Publishing a release
 
-Bump `VERSION` (and `CHANGELOG`) in `geraet.py`, add a `## X.Y.Z` section to `CHANGELOG.md`, commit, then:
+1. Bump `VERSION` in `geraet.py` (and its in-app `CHANGELOG` list).
+2. Add a `## X.Y.Z` section to `CHANGELOG.md`; it becomes the release notes.
+3. Commit and push to `main`.
 
-```bash
-git tag vX.Y.Z && git push origin main vX.Y.Z
-```
-
-GitHub Actions (`.github/workflows/release.yml`) builds the app, checks that the version matches the tag, and publishes the release with `Geraet`, `Geraet.sha256` and an old-name copy (`NovelAI-Desktop`) for v1.6.x updaters. Installed copies pick it up on their next launch.
+GitHub Actions (`.github/workflows/release.yml`) notices the new version, builds the app, checks the build reports that version, and publishes release `vX.Y.Z` with `Geraet`, `Geraet.sha256` and an old-name copy (`NovelAI-Desktop`) for v1.6.x updaters. Pushes that don't change the version do nothing. Installed copies pick the release up on their next launch.
 
 ## Credits
 
