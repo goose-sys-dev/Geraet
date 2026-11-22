@@ -5,7 +5,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: ["geraet.py", "CHANGELOG.md", "build.sh", "fonts/**", ".github/workflows/release.yml"]
+    paths: ["geraet.py", "CHANGELOG.md", "build.sh", "fonts/**", "android/**", ".github/workflows/release.yml"]
   workflow_dispatch:
 
 permissions:
@@ -52,6 +52,34 @@ jobs:
           echo "built=$got want=${{ steps.v.outputs.version }}"
           test "$got" = "${{ steps.v.outputs.version }}"
 
+      - uses: actions/setup-java@v4
+        if: steps.v.outputs.exists == 'false'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.v.outputs.exists == 'false'
+
+      - name: Android APK (signed)
+        id: apk
+        if: steps.v.outputs.exists == 'false'
+        env:
+          KEYSTORE_B64: ${{ secrets.GERAET_KEYSTORE_B64 }}
+          GERAET_KEYSTORE_PASSWORD: ${{ secrets.GERAET_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$GERAET_KEYSTORE_PASSWORD" ]; then
+            echo "::warning::No signing key in repo secrets (GERAET_KEYSTORE_B64 / GERAET_KEYSTORE_PASSWORD) - skipping the Android build."
+            echo "built=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/geraet.jks"
+          export GERAET_KEYSTORE="$RUNNER_TEMP/geraet.jks"
+          cd android && ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../dist/Geraet.apk
+          rm -f "$RUNNER_TEMP/geraet.jks"
+          cd ../dist && sha256sum Geraet.apk > Geraet.apk.sha256
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
       - name: Package
         if: steps.v.outputs.exists == 'false'
         run: |
@@ -61,6 +89,7 @@ jobs:
           # release notes = this version's section of CHANGELOG.md
           awk -v v="## ${{ steps.v.outputs.version }}" '$0==v{on=1;next} /^## /{on=0} on' ../CHANGELOG.md > notes.md
           printf '\n**Files**\n- `Geraet`: the app. New install: download, `chmod +x`, run it once.\n- `NovelAI-Desktop`: same file under the old name, for v1.6.x updaters.\n' >> notes.md
+          if [ -f Geraet.apk ]; then printf -- '- `Geraet.apk`: the Android app. Open it on your phone or tablet to install.\n' >> notes.md; fi
           cat notes.md
 
       - name: Publish release
@@ -72,4 +101,4 @@ jobs:
           v="v${{ steps.v.outputs.version }}"
           gh release create "$v" --target "$GITHUB_SHA" --title "Gerät ${{ steps.v.outputs.version }}" \
             --notes-file notes.md --latest \
-            Geraet Geraet.sha256 NovelAI-Desktop NovelAI-Desktop.sha256
+            Geraet Geraet.sha256 NovelAI-Desktop NovelAI-Desktop.sha256 $(ls Geraet.apk Geraet.apk.sha256 2>/dev/null)

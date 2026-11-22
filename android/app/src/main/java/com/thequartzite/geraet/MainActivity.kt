@@ -61,17 +61,19 @@ class MainActivity : ComponentActivity() {
         val app = AppState.get(this)
         app.refreshAccount()
         if (savedInstanceState == null && app.updater.autoCheck) app.updater.check(manual = false)
-        setContent { GeraetApp(app) }
+        val start = intent?.getStringExtra("screen")?.let { n -> Screen.entries.firstOrNull { it.name == n } }
+        val skipBoot = intent?.getBooleanExtra("noboot", false) == true
+        setContent { GeraetApp(app, start, skipBoot) }
     }
 }
 
 @Composable
-fun GeraetApp(app: AppState) {
+fun GeraetApp(app: AppState, start: Screen? = null, skipBoot: Boolean = false) {
     val p = palette(app.themeKey)
     GeraetTheme(p) {
-        var screen by rememberSaveable { mutableStateOf(Screen.IMAGES) }
-        var booting by rememberSaveable { mutableStateOf(p.retro && app.bootAnim) }
-        LaunchedEffect(Unit) { if (app.token.isBlank()) screen = Screen.SETTINGS }
+        var screen by rememberSaveable { mutableStateOf(start ?: Screen.IMAGES) }
+        var booting by rememberSaveable { mutableStateOf(p.retro && app.bootAnim && !skipBoot) }
+        LaunchedEffect(Unit) { if (app.token.isBlank() && start == null) screen = Screen.SETTINGS }
         Box(Modifier.fillMaxSize().background(p.bg).scanlines(p.retro && app.scanlines)) {
             BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 val wide = maxWidth >= 600.dp
