@@ -17,6 +17,14 @@ run() {  # size label
   adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity >/dev/null; sleep 3.5; shot "$2-boot"
 }
 run 1080x2400 phone 420
+for t in aero metro soviet vapor; do
+  for s in IMAGES SETTINGS; do
+    adb shell am force-stop $PKG
+    adb shell am start -W -n $PKG/.MainActivity --es screen $s --ez noboot true --es theme $t >/dev/null
+    sleep 4; shot "theme-$t-$s"
+  done
+done
+adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity --es screen IMAGES --ez noboot true --es theme green >/dev/null; sleep 2
 run 2560x1600 tablet 320
 adb shell wm size reset; adb shell wm density reset
 adb logcat -d > shots/logcat.txt

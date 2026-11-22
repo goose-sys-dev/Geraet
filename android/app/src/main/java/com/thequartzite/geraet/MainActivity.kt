@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && app.updater.autoCheck) app.updater.check(manual = false)
         val start = intent?.getStringExtra("screen")?.let { n -> Screen.entries.firstOrNull { it.name == n } }
         val skipBoot = intent?.getBooleanExtra("noboot", false) == true
+        intent?.getStringExtra("theme")?.let { t -> if (PALETTES.any { it.key == t }) app.setTheme(t) }
         setContent { GeraetApp(app, start, skipBoot) }
     }
 }
