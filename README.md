@@ -72,7 +72,13 @@ Or run it directly with `python3 geraet.py` (needs PySide6). The bundled fonts a
 
 ## Publishing a release
 
-Tag `vX.Y.Z` and attach `dist/Geraet` and `dist/Geraet.sha256`. The tag must be newer than the installed version for the updater to offer it. Until everyone is past v1.6.x, also attach the same file as `NovelAI-Desktop` (with its `.sha256`) so the old updater can find it.
+Bump `VERSION` (and `CHANGELOG`) in `geraet.py`, add a `## X.Y.Z` section to `CHANGELOG.md`, commit, then:
+
+```bash
+git tag vX.Y.Z && git push origin main vX.Y.Z
+```
+
+GitHub Actions (`.github/workflows/release.yml`) builds the app, checks that the version matches the tag, and publishes the release with `Geraet`, `Geraet.sha256` and an old-name copy (`NovelAI-Desktop`) for v1.6.x updaters. Installed copies pick it up on their next launch.
 
 ## Credits
 
