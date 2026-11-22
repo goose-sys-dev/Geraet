@@ -56,10 +56,12 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "1.9.0"
+VERSION = "2.0.0"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
+    ("2.0.0", ["Gerät for Android: the same app on phones and tablets (Images, Story, Chat, Stitch, DeviantArt, updates) — "
+               "Geraet.apk is attached to each release"]),
     ("1.9.0", ["DeviantArt tag suggestions in the upload window's Tags box (re-link DeviantArt once to turn them on)"]),
     ("1.8.0", ["New logo: the Gerät unit", "Meet GOOSE.SYS, the mascot — in the status bar, the image viewer, "
                "error messages and the boot screen"]),

@@ -51,6 +51,20 @@
 
 It lives in `~/.local/share/geraet/` and appears in the menu as **Gerät**. To remove it, run `~/.local/share/geraet/Geraet --uninstall`. Your settings stay in `~/.config/geraet/` until you delete them.
 
+## Android
+
+Gerät also runs on Android phones and tablets (Android 10 or newer) with the same features. Phones get one scrolling page per tab with the Generate button pinned at the bottom; tablets get the two-pane desktop layout.
+
+1. On the phone, download `Geraet.apk` from the [latest release](../../releases/latest) and open it. Android asks once to allow installs from your browser.
+2. Paste your NovelAI token in Settings.
+3. For updates: Settings → Updates takes the same repo and read-only token as the desktop app. It checks on launch and installs new versions after you confirm.
+
+Images save to Pictures/NovelAI. Tap an image to view it full screen and pinch to zoom.
+
+**DeviantArt on Android**: register the redirect URI shown in Settings → DeviantArt on your DeviantArt app (the same `http://localhost:8457/callback` as the desktop works), paste the client_id, and press Link account. The browser opens, you approve, then switch back to Gerät.
+
+**Signing** (for maintainers): release APKs are signed with a key stored in the repo secrets `GERAET_KEYSTORE_B64` (base64 of the keystore) and `GERAET_KEYSTORE_PASSWORD`. Keep a backup of the keystore: Android only installs updates signed with the same key. Without the secrets, releases skip the APK; once they're added, run the Release workflow and it attaches the APK to the current release.
+
 ## Updates
 
 Gerät updates itself. Each new version is published here as a release, and the app offers **Download, install & restart** on launch (or use Help → Check for updates). Downloads are checked against their `.sha256` before installing.

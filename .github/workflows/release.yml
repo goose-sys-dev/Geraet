@@ -29,7 +29,12 @@ jobs:
           ver="$(python3 -c "import re;print(re.search(r'^VERSION = \"([^\"]+)\"', open('geraet.py').read(), re.M).group(1))")"
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           if gh release view "v$ver" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"; echo "v$ver is already released — nothing to do."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            if gh release view "v$ver" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx Geraet.apk; then
+              echo "needs_apk=false" >> "$GITHUB_OUTPUT"; echo "v$ver is already released — nothing to do."
+            else
+              echo "needs_apk=true" >> "$GITHUB_OUTPUT"; echo "v$ver is released but has no Android APK — will try to add it."
+            fi
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"; echo "Releasing v$ver"
           fi
@@ -53,17 +58,17 @@ jobs:
           test "$got" = "${{ steps.v.outputs.version }}"
 
       - uses: actions/setup-java@v4
-        if: steps.v.outputs.exists == 'false'
+        if: steps.v.outputs.exists == 'false' || steps.v.outputs.needs_apk == 'true'
         with:
           distribution: temurin
           java-version: "17"
 
       - uses: gradle/actions/setup-gradle@v4
-        if: steps.v.outputs.exists == 'false'
+        if: steps.v.outputs.exists == 'false' || steps.v.outputs.needs_apk == 'true'
 
       - name: Android APK (signed)
         id: apk
-        if: steps.v.outputs.exists == 'false'
+        if: steps.v.outputs.exists == 'false' || steps.v.outputs.needs_apk == 'true'
         env:
           KEYSTORE_B64: ${{ secrets.GERAET_KEYSTORE_B64 }}
           GERAET_KEYSTORE_PASSWORD: ${{ secrets.GERAET_KEYSTORE_PASSWORD }}
@@ -75,7 +80,7 @@ jobs:
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/geraet.jks"
           export GERAET_KEYSTORE="$RUNNER_TEMP/geraet.jks"
           cd android && ./gradlew --no-daemon assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk ../dist/Geraet.apk
+          mkdir -p ../dist && cp app/build/outputs/apk/release/app-release.apk ../dist/Geraet.apk
           rm -f "$RUNNER_TEMP/geraet.jks"
           cd ../dist && sha256sum Geraet.apk > Geraet.apk.sha256
           echo "built=true" >> "$GITHUB_OUTPUT"
@@ -102,3 +107,9 @@ jobs:
           gh release create "$v" --target "$GITHUB_SHA" --title "Gerät ${{ steps.v.outputs.version }}" \
             --notes-file notes.md --latest \
             Geraet Geraet.sha256 NovelAI-Desktop NovelAI-Desktop.sha256 $(ls Geraet.apk Geraet.apk.sha256 2>/dev/null)
+
+      - name: Add APK to existing release
+        if: steps.v.outputs.needs_apk == 'true' && steps.apk.outputs.built == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cd dist && gh release upload "v${{ steps.v.outputs.version }}" Geraet.apk Geraet.apk.sha256 --repo "$GITHUB_REPOSITORY"

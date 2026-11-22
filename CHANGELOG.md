@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0
+- **Gerät for Android**, phones and tablets: Images (live preview, Anlas cost, batches, zoom, tag suggestions, img2img, characters), Story, Chat, Stitch and DeviantArt upload, in the same retro themes with GOOSE.SYS. Phones get one scrolling page; tablets get the two-pane desktop layout.
+- Images save to Pictures/NovelAI and can be shared to other apps.
+- Built-in updater on Android too: it checks this repo's releases and installs `Geraet.apk` updates.
+- Desktop app unchanged apart from the version.
+
 ## 1.9.0
 - DeviantArt tag suggestions: type 3+ letters in the upload window's Tags box for DeviantArt's own tags (↑/↓, Tab/Enter, Esc).
 - Needs the "browse" permission: after updating, click Settings → DeviantArt → **Link account** once more. The app tells you if your link is missing it.
