@@ -97,6 +97,14 @@ class ImagesState(private val app: AppState) {
     var opusFree by mutableStateOf(pr.bool("img_opus_free", true))
     var live by mutableStateOf(pr.bool("img_live", true))
     var autosave by mutableStateOf(pr.bool("img_autosave", true))
+    var clipSkip by mutableIntStateOf(pr.int("img_clip_skip", 2))
+    val refs = mutableStateListOf<RefItem>()
+    var refMode by mutableStateOf(pr.str("img_ref_mode", "precise"))
+    val loras = mutableStateListOf<LoraItem>().apply {
+        pr.str("img_loras").split("\n").filter { "\t" in it }.forEach {
+            add(LoraItem(it.substringBefore("\t"), it.substringAfter("\t").toFloatOrNull() ?: 0.8f))
+        }
+    }
 
     var base by mutableStateOf<BaseImage?>(null)
     var strength by mutableFloatStateOf(pr.float("img_strength", 0.7f))
@@ -114,33 +122,66 @@ class ImagesState(private val app: AppState) {
     var viewerGoose by mutableStateOf(GooseState.IDLE)
     private var nextId = 1
 
-    fun family() = if (NovelAI.isV4Plus(model)) "v4" else "v3"
+    fun local() = Comfy.isLocal(model)
+    fun family() = if (local()) "local" else if (NovelAI.isV4Plus(model)) "v4" else "v3"
+
+    private fun defaults(f: String) = when (f) {
+        "local" -> Comfy.QUALITY to Comfy.UC
+        "v3" -> NovelAI.QUALITY_V3 to NovelAI.UC_V3
+        else -> NovelAI.QUALITY_V4 to NovelAI.UC_V4
+    }
 
     fun chooseModel(m: String) {
         val oldFam = family()
         model = m
         val fam = family()
         if (fam != oldFam) {
-            val oldQ = if (oldFam == "v3") NovelAI.QUALITY_V3 else NovelAI.QUALITY_V4
-            val oldUc = if (oldFam == "v3") NovelAI.UC_V3 else NovelAI.UC_V4
-            if (qualityTags.isBlank() || qualityTags == oldQ) qualityTags = if (fam == "v4") NovelAI.QUALITY_V4 else NovelAI.QUALITY_V3
-            if (negative.text.isBlank() || negative.text == oldUc) negative = TextFieldValue(if (fam == "v4") NovelAI.UC_V4 else NovelAI.UC_V3)
+            val (oldQ, oldUc) = defaults(oldFam)
+            val (q, uc) = defaults(fam)
+            if (qualityTags.isBlank() || qualityTags == oldQ) qualityTags = q
+            if (negative.text.isBlank() || negative.text == oldUc) negative = TextFieldValue(uc)
         }
     }
 
-    fun effective() = NovelAI.effective(width, height, steps, opusFree)
+    /** Model choices: NovelAI's, then the local engine's checkpoints. */
+    fun modelOptions(): List<Pair<String, String>> {
+        val locals = app.local.checkpoints.map { "Local · ${Comfy.displayName(it)}" to Comfy.PREFIX + it }
+        val keep = if (local() && locals.none { it.second == model }) listOf("Local · ${Comfy.displayName(model.removePrefix(Comfy.PREFIX))}" to model) else emptyList()
+        return NovelAI.imageModels + locals + keep
+    }
+
+    fun effective(): Triple<Int, Int, Int> =
+        if (local()) Triple(maxOf(64, width / 8 * 8), maxOf(64, height / 8 * 8), steps) else NovelAI.effective(width, height, steps, opusFree)
+
+    fun refsSupported() = if (refMode == "precise") Refs.supportsPrecise(model) else Refs.supportsVibe(model)
+
+    fun refItems(): List<Refs.Item> = if (local() || !refsSupported()) emptyList() else refs.onEach { it.setMode(refMode) }.map { it.item() }
 
     fun estimate(): NovelAI.Estimate {
         val (w, h, st) = effective()
-        return NovelAI.estimate(model, w, h, st, count, app.account, if (base != null) strength.toDouble() else null)
+        if (local()) return NovelAI.Estimate(0, 0, true, "Local · free", "Runs on your own ComfyUI at ${w}×$h, $st steps — no Anlas used.")
+        val e = NovelAI.estimate(model, w, h, st, count, app.account, if (base != null) strength.toDouble() else null)
+        val items = refItems()
+        val newVibes = if (refMode == "vibe") items.count { !Refs.isCached(it.image, it.second, model) } else 0
+        return Refs.adjust(e, refMode, items.size, newVibes, count)
     }
+
+    fun addRef(bytes: ByteArray, source: String) {
+        if (refs.size >= Refs.MAX) return app.flash("Up to ${Refs.MAX} references here.")
+        try { refs += RefItem(bytes, source).also { it.setMode(refMode) } } catch (e: ApiError) { return app.error("Can't use that image", e.message ?: "") }
+        app.flash("Reference added." + if (refsSupported()) "" else " It's used with V4.5 models.")
+    }
+
+    fun setRefMode(m: String) { refMode = m; refs.forEach { it.setMode(m) } }
 
     private fun persist() {
         listOf("img_model" to model, "img_prompt" to prompt.text, "img_quality" to quality, "img_quality_tags" to qualityTags,
             "img_negative" to negative.text, "img_w" to width, "img_h" to height, "img_steps" to steps, "img_scale" to scale,
             "img_rescale" to rescale, "img_sampler" to sampler, "img_schedule" to schedule, "img_count" to count,
             "img_variety" to variety, "img_opus_free" to opusFree, "img_live" to live, "img_autosave" to autosave,
-            "img_strength" to strength, "img_noise" to noise).forEach { (k, v) -> app.save(k, v) }
+            "img_strength" to strength, "img_noise" to noise, "img_clip_skip" to clipSkip, "img_ref_mode" to refMode,
+            "img_loras" to loras.filter { it.name.isNotBlank() }.joinToString("\n") { "${it.name}\t${it.strength}" })
+            .forEach { (k, v) -> app.save(k, v) }
     }
 
     fun setBase(bytes: ByteArray, source: String) {
@@ -158,7 +199,9 @@ class ImagesState(private val app: AppState) {
     fun generate() {
         if (running) return
         val token = app.token
-        if (token.isBlank()) return app.error("No API token", "Add your NovelAI token in Settings first.")
+        val isLocal = local()
+        if (!isLocal && token.isBlank()) return app.error("No API token", "Add your NovelAI token in Settings first.")
+        if (isLocal && !app.local.enabled) return app.error("Local engine is off", "Turn it on in Settings → Local engine.")
         var text = prompt.text.trim()
         if (text.isEmpty()) return app.flash("Write a prompt first.")
         var smp = sampler
@@ -170,13 +213,19 @@ class ImagesState(private val app: AppState) {
         val b = base
         val est = estimate()
         persist()
-        val modelName = NovelAI.imageModels.firstOrNull { it.second == model }?.first ?: model
+        val modelName = modelOptions().firstOrNull { it.second == model }?.first ?: model
+        val refItemsNow = refItems(); val refModeNow = refMode
+        if (!isLocal && refs.isNotEmpty() && refItemsNow.isEmpty()) app.flash("References left out: this model doesn't support them.")
+        val lorasNow = if (isLocal) loras.filter { it.name.isNotBlank() }.map { Comfy.Lora(it.name, it.strength.toDouble()) } else emptyList()
+        val urlNow = app.local.url; val clipNow = clipSkip
         val meta = "$modelName · ${w}×$h · $st steps" +
-            (if (b != null) " · img2img (strength %.2f, noise %.2f)".format(strength, noise) else "")
+            (if (b != null) (if (isLocal) " · img2img (strength %.2f)".format(strength) else " · img2img (strength %.2f, noise %.2f)".format(strength, noise)) else "") +
+            (if (lorasNow.isNotEmpty()) " · LoRA " + lorasNow.joinToString(", ") { "%s %.2f".format(Comfy.displayName(it.name), it.strength) } else "") +
+            (if (refItemsNow.isNotEmpty()) " · ${refItemsNow.size} ${if (refModeNow == "vibe") "vibe" else "reference"}(s)" else "")
         val batch = Batch(nextId++, count, meta, est.label)
-        val anlasBefore = app.account?.anlas
+        val anlasBefore = if (isLocal) null else app.account?.anlas
         running = true; cancelled = false
-        stepText = "Waiting for NovelAI…"; stepFrac = 0f
+        stepText = if (isLocal) "Waiting for ComfyUI…" else "Waiting for NovelAI…"; stepFrac = 0f
         app.busy("image", true)
         if (current == null) viewerGoose = GooseState.WORK
         val n = count
@@ -186,18 +235,44 @@ class ImagesState(private val app: AppState) {
         job = app.scope.launch {
             try {
                 val baseB64 = if (b != null) withContext(Dispatchers.Default) { Storage.basePayload(b.bytes, w, h) } else null
+                var uploaded: String? = null
                 for (i in 0 until n) {
                     if (cancelled) break
                     val sd = if (baseSeed != null) (baseSeed + i) % 4294967296L else Random.nextLong(0, 4294967296L)
-                    val payload: JsonObject = NovelAI.imagePayload(modelNow, text, negNow, w, h, st, scaleNow, rescaleNow, smp,
+                    app.status = "Generating image ${i + 1} of $n…"
+                    if (isLocal) {
+                        if (baseB64 != null && uploaded == null) uploaded = withContext(Dispatchers.IO) {
+                            Comfy.upload(urlNow, android.util.Base64.decode(baseB64, android.util.Base64.NO_WRAP))
+                        }
+                        val wf = Comfy.workflow(modelNow.removePrefix(Comfy.PREFIX), lorasNow, text, negNow, w, h, st, scaleNow,
+                            smp, schedNow, sd, clipNow, uploaded, strengthNow)
+                        val got = withContext(Dispatchers.IO) {
+                            Comfy.run(urlNow, wf, { cancelled }, { bytes, step, total ->
+                                val bmp = Storage.imageBitmap(bytes)
+                                app.scope.launch {
+                                    if (bmp != null) preview = bmp
+                                    stepFrac = step.toFloat() / maxOf(1, total)
+                                    stepText = (if (n > 1) "Image ${i + 1} of $n · " else "") + "Step $step / $total"
+                                }
+                            }) { step, total -> app.scope.launch { stepFrac = step.toFloat() / maxOf(1, total); stepText = (if (n > 1) "Image ${i + 1} of $n · " else "") + "Step $step / $total" } }
+                        }
+                        if (got.isEmpty()) break
+                        for (bytes in got) addResult(batch, bytes, sd, i, n)
+                        continue
+                    }
+                    var payload: JsonObject = NovelAI.imagePayload(modelNow, text, negNow, w, h, st, scaleNow, rescaleNow, smp,
                         schedNow, sd, varietyNow, chars, baseB64?.let { NovelAI.Base(it, strengthNow, noiseNow) })
+                    if (refItemsNow.isNotEmpty()) payload = withContext(Dispatchers.IO) {
+                        Refs.attach(payload, refModeNow, refItemsNow, token) { st2 -> app.scope.launch { app.status = st2 } }
+                    }
                     app.status = "Generating image ${i + 1} of $n…"
                     var attempts = 0
                     var imgs: List<ByteArray>? = null
                     while (true) {
                         try {
+                            val pl = payload
                             imgs = withContext(Dispatchers.IO) {
-                                NovelAI.generate(token, payload, liveNow, { cancelled }) { bytes, step, total ->
+                                NovelAI.generate(token, pl, liveNow, { cancelled }) { bytes, step, total ->
                                     val bmp = Storage.imageBitmap(bytes)
                                     app.scope.launch {
                                         if (bmp != null) preview = bmp
@@ -215,19 +290,8 @@ class ImagesState(private val app: AppState) {
                         }
                     }
                     val got = imgs ?: break
-                    for (bytes in got) {
-                        val gi = GenImage(bytes, Storage.imageBitmap(bytes), sd)
-                        if (autosave) gi.uri = withContext(Dispatchers.IO) {
-                            Storage.saveImage(app.context, bytes, SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + "_$sd")
-                        }
-                        batch.images += gi
-                        batch.selected = batch.images.size - 1
-                        if (batch !in batches) batches.add(0, batch)
-                        current = batch
-                        preview = null
-                        stepText = if (n > 1) "Done · image ${i + 1} of $n" else "Done"
-                    }
-                    app.refreshAccount()
+                    for (bytes in got) addResult(batch, bytes, sd, i, n)
+                    if (!isLocal) app.refreshAccount()
                     if (i + 1 < n && !cancelled) delay(1000)
                 }
                 if (batch.images.isNotEmpty()) {
@@ -256,6 +320,19 @@ class ImagesState(private val app: AppState) {
         }
     }
 
+    private suspend fun addResult(batch: Batch, bytes: ByteArray, sd: Long, i: Int, n: Int) {
+        val gi = GenImage(bytes, Storage.imageBitmap(bytes), sd)
+        if (autosave) gi.uri = withContext(Dispatchers.IO) {
+            Storage.saveImage(app.context, bytes, SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + "_$sd")
+        }
+        batch.images += gi
+        batch.selected = batch.images.size - 1
+        if (batch !in batches) batches.add(0, batch)
+        current = batch
+        preview = null
+        stepText = if (n > 1) "Done · image ${i + 1} of $n" else "Done"
+    }
+
     fun stop() { cancelled = true; app.status = "Stopping…" }
 
     fun select(b: Batch, index: Int, user: Boolean) {
@@ -268,7 +345,8 @@ class ImagesState(private val app: AppState) {
     fun suggest(frag: String): List<NovelAI.Tag> {
         val t = app.token
         if (t.isBlank()) return emptyList()
-        return try { NovelAI.suggestTags(t, tagModel ?: model, frag) } catch (e: ApiError) {
+        val m = if (local() || model.startsWith("nai-diffusion-5")) "nai-diffusion-4-5-full" else model
+        return try { NovelAI.suggestTags(t, tagModel ?: m, frag) } catch (e: ApiError) {
             if (tagModel == null && model != "nai-diffusion-4-5-full" && (e.message ?: "").startsWith("HTTP 4")) {
                 tagModel = "nai-diffusion-4-5-full"; NovelAI.suggestTags(t, tagModel!!, frag)
             } else throw e
@@ -348,6 +426,7 @@ private fun ResultPanel(app: AppState, s: ImagesState) {
                 GhostButton("More ▾", { menu = true })
                 DropdownMenu(menu, { menu = false }, Modifier.background(p.panel)) {
                     DropdownMenuItem({ Text("Reuse seed", color = p.text) }, { s.seed = im.seed.toString(); menu = false })
+                    if (!s.local()) DropdownMenuItem({ Text("Use as reference", color = p.text) }, { s.addRef(im.bytes, "seed ${im.seed}"); menu = false })
                     if (im.uri == null) DropdownMenuItem({ Text("Save to gallery", color = p.text) }, {
                         im.uri = Storage.saveImage(ctx, im.bytes, "novelai_${im.seed}"); app.flash("Saved to Pictures/NovelAI."); menu = false })
                     DropdownMenuItem({ Text("Send to Stitch", color = p.text) }, {
@@ -428,7 +507,11 @@ private fun ImageControls(app: AppState, s: ImagesState) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) app.run("Couldn't open image", { Storage.read(ctx, uri) }, onOk = { s.setBase(it, "from your gallery") })
     }
-    Chooser("Model", NovelAI.imageModels, s.model, { s.chooseModel(it) })
+    val refPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) app.run("Couldn't open image", { Storage.read(ctx, uri) }, onOk = { s.addRef(it, "from your gallery") })
+    }
+    Chooser("Model", s.modelOptions(), s.model, { s.chooseModel(it) })
+    if (s.local()) Dim("Local engine · LoRAs below · no Anlas")
     Heading("Prompt")
     TagField(s.prompt, { s.prompt = it }, { s.suggest(it) }, enabled = app.tagSuggest,
         placeholder = "1girl, silver hair, starry night, city lights", minLines = 3)
@@ -459,7 +542,52 @@ private fun ImageControls(app: AppState, s: ImagesState) {
         }
     }
 
-    if (NovelAI.isV4Plus(s.model)) Section("Characters") {
+    if (!s.local()) Section("References") {
+        Chooser(null, listOf("Precise Reference — keep a character or style" to "precise", "Vibe Transfer — borrow the overall feel" to "vibe"),
+            s.refMode, { s.setRefMode(it) })
+        s.refs.forEach { r ->
+            Column(Modifier.fillMaxWidth().border(1.dp, p.faint).padding(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    r.thumb?.let { Image(it, null, Modifier.size(56.dp), contentScale = ContentScale.Crop) }
+                    HGap(8)
+                    Dim("${r.prepared.w}×${r.prepared.h} · ${r.source}", Modifier.weight(1f))
+                    GhostButton("×", { s.refs.remove(r) })
+                }
+                if (s.refMode == "precise") Chooser("Type", Refs.TYPES, r.type, { r.type = it })
+                SliderRow(if (s.refMode == "precise") "Strength" else "Reference strength", r.strength, 0f..1f, { r.strength = it })
+                SliderRow(if (s.refMode == "precise") "Fidelity" else "Information extracted", r.second, 0f..1f, { r.second = it })
+            }
+        }
+        if (s.refs.size < Refs.MAX) GhostButton("+ Add reference…", { refPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+        Dim(when {
+            !s.refsSupported() -> "⚠ Only works with " + (if (s.refMode == "precise") "V4.5" else "V4 and V4.5") + " models — NovelAI hasn't added it to this one yet."
+            s.refMode == "precise" -> "Copies a character, a style, or both. About ${Refs.PRECISE_COST} Anlas per image for each reference."
+            else -> "Borrows colours, mood and style. Each new image costs ${Refs.VIBE_COST} Anlas to encode once."
+        })
+    }
+
+    if (s.local()) Section("LoRAs") {
+        val names = app.local.loras
+        s.loras.forEach { l ->
+            Column(Modifier.fillMaxWidth().border(1.dp, p.faint).padding(8.dp)) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Chooser(null, (names + l.name).distinct().filter { it.isNotBlank() }.map { Comfy.displayName(it) to it }, l.name,
+                        { l.name = it }, Modifier.weight(1f))
+                    HGap(6)
+                    GhostButton("×", { s.loras.remove(l) })
+                }
+                SliderRow("Weight", l.strength, -1f..2f, { l.strength = (it * 20).toInt() / 20f })
+            }
+        }
+        ButtonRow {
+            GhostButton("+ Add LoRA", { if (names.isEmpty()) app.flash("No LoRAs found in ComfyUI. Tap ⟳ or add some to models/loras.")
+                else s.loras += LoraItem(names.first()) }, Modifier.weight(1f))
+            GhostButton("⟳", { app.local.refresh(quiet = false) })
+        }
+        Dim("Weights around 0.6–1.0 are typical. Get new LoRAs with the desktop app's Browse Civitai.")
+    }
+
+    if (NovelAI.isV4Plus(s.model) && !s.local()) Section("Characters") {
         s.characters.forEachIndexed { i, c ->
             Column(Modifier.fillMaxWidth().border(1.dp, p.faint).padding(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -490,7 +618,7 @@ private fun ImageControls(app: AppState, s: ImagesState) {
     Section("Sampling") {
         SliderRow("Steps", s.steps.toFloat(), 1f..50f, { s.steps = it.toInt() }, decimals = 0)
         SliderRow("Prompt guidance", s.scale, 0f..10f, { s.scale = (it * 10).toInt() / 10f }, decimals = 1)
-        SliderRow("Guidance rescale", s.rescale, 0f..1f, { s.rescale = (it * 50).toInt() / 50f })
+        if (!s.local()) SliderRow("Guidance rescale", s.rescale, 0f..1f, { s.rescale = (it * 50).toInt() / 50f })
         Chooser("Sampler", NovelAI.samplers, s.sampler, { s.sampler = it })
         Chooser("Noise schedule", NovelAI.schedules.map { it to it }, s.schedule, { s.schedule = it })
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -500,9 +628,10 @@ private fun ImageControls(app: AppState, s: ImagesState) {
             GhostButton("Random", { s.seed = "" })
         }
         SliderRow("Images", s.count.toFloat(), 1f..8f, { s.count = it.toInt() }, decimals = 0, steps = 6)
-        CheckRow("Variety boost", s.variety) { s.variety = it }
+        if (s.local()) SliderRow("CLIP skip", s.clipSkip.toFloat(), 1f..4f, { s.clipSkip = it.toInt() }, decimals = 0, steps = 2)
+        else CheckRow("Variety boost", s.variety) { s.variety = it }
     }
-    CheckRow("Keep within Opus free-generation limits", s.opusFree) { s.opusFree = it }
+    if (!s.local()) CheckRow("Keep within Opus free-generation limits", s.opusFree) { s.opusFree = it }
     CheckRow("Live preview (watch each step)", s.live) { s.live = it }
     CheckRow("Save every image to Pictures/NovelAI", s.autosave) { s.autosave = it }
     Gap(8)

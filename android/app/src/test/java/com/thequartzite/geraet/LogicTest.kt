@@ -42,4 +42,30 @@ class LogicTest {
         assertEquals("4", params.str("params_version"))
         assertEquals("girl", params.obj("v4_prompt").obj("caption").arr("char_captions")!![0].str("char_caption"))
     }
+
+    @Test fun comfyGraphWithLoras() {
+        val wf = Comfy.workflow("illustrious.safetensors", listOf(Comfy.Lora("a.safetensors", 0.7), Comfy.Lora("b.safetensors", 1.0)),
+            "1girl", "bad", 840, 1216, 28, 5.0, "k_euler_ancestral", "native", 42, 2, null, 0.5)
+        assertEquals("LoraLoader", wf.obj("101").str("class_type"))
+        assertEquals("[\"100\",0]", wf.obj("101").obj("inputs")!!["model"].toString())
+        assertEquals("[\"101\",0]", wf.obj("7").obj("inputs")!!["model"].toString())
+        assertEquals("euler_ancestral", wf.obj("7").obj("inputs").str("sampler_name"))
+        assertEquals("normal", wf.obj("7").obj("inputs").str("scheduler"))
+        assertEquals("-2", wf.obj("2").obj("inputs")!!["stop_at_clip_layer"].toString())
+        assertEquals("EmptyLatentImage", wf.obj("6").str("class_type"))
+        assertEquals("1.0", wf.obj("7").obj("inputs")!!["denoise"].toString())
+        val i2i = Comfy.withBaseName(Comfy.workflow("m", emptyList(), "p", "n", 64, 64, 10, 5.0, "k_euler", "karras", 1, 1, "", 0.55), "up.png")
+        assertEquals("up.png", i2i.obj("5").obj("inputs").str("image"))
+        assertEquals("0.55", i2i.obj("7").obj("inputs")!!["denoise"].toString())
+    }
+
+    @Test fun referenceCosts() {
+        val opus = NovelAI.Account(3, true, 10000, null, false)
+        val free = NovelAI.estimate("nai-diffusion-4-5-full", 832, 1216, 28, 2, opus, null)
+        assertEquals(20, Refs.adjust(free, "precise", 2, 0, 2).total)
+        assertEquals(4, Refs.adjust(free, "vibe", 2, 2, 2).total)
+        assertTrue(Refs.adjust(free, "vibe", 2, 0, 2).free)
+        assertTrue(Refs.supportsPrecise("nai-diffusion-4-5-curated") && !Refs.supportsPrecise("nai-diffusion-4-full"))
+        assertFalse(Refs.supportsVibe("nai-diffusion-5-full"))
+    }
 }

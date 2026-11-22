@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val app = AppState.get(this)
         app.refreshAccount()
+        if (app.local.enabled) app.local.refresh()
         if (savedInstanceState == null && app.updater.autoCheck) app.updater.check(manual = false)
         val start = intent?.getStringExtra("screen")?.let { n -> Screen.entries.firstOrNull { it.name == n } }
         val skipBoot = intent?.getBooleanExtra("noboot", false) == true

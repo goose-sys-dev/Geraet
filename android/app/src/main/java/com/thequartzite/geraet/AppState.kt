@@ -60,6 +60,9 @@ class AppState private constructor(ctx: Context) {
     val chat by lazy { ChatState(this) }
     val da by lazy { DaAccount(this) }
     val updater by lazy { Updater(this) }
+    val local by lazy { LocalEngine(this) }
+
+    init { Refs.cacheDir = java.io.File(context.cacheDir, "vibes") }
     var daUpload by mutableStateOf<DaUploadRequest?>(null)
 
     var account by mutableStateOf<NovelAI.Account?>(null)

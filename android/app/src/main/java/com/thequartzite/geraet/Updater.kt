@@ -172,6 +172,7 @@ fun UpdateSettings(app: AppState) {
 
 @Composable
 fun ExtraSettings(app: AppState) {
+    LocalSettings(app)
     DaSettings(app)
     UpdateSettings(app)
 }
