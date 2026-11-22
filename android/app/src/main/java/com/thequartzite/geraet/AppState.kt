@@ -54,6 +54,10 @@ class AppState private constructor(ctx: Context) {
     var tagSuggest by mutableStateOf(prefs.bool("tag_suggest", true))
     var token by mutableStateOf(prefs.str("token"))
 
+    val images by lazy { ImagesState(this) }
+    val stitch by lazy { StitchState(this) }
+    var daUpload by mutableStateOf<DaUploadRequest?>(null)
+
     var account by mutableStateOf<NovelAI.Account?>(null)
     var status by mutableStateOf("Ready.")
     var dialog by mutableStateOf<Dialog?>(null)

@@ -142,7 +142,7 @@ fun GhostButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
 }
 
 @Composable
-fun CheckRow(text: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+fun CheckRow(text: String, checked: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
     val p = LocalPalette.current
     Row(modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { onChange(!checked) },
         verticalAlignment = Alignment.CenterVertically) {
