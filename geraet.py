@@ -56,10 +56,14 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
+    ("2.1.1", ["GOOSE.SYS pecks at bread while waiting for an image",
+               "Timers for each image and the whole batch",
+               "Send images to your phone or PC with KDE Connect",
+               "New themes: Frutiger Aero, Frutiger Metro, Soviet and Vaporwave, each with a goose outfit"]),
     ("2.1.0", ["References: NovelAI's Precise Reference (character / style) and Vibe Transfer — add images in the "
                "Images tab or right-click any result → Use as reference",
                "Local engine: run your own checkpoints with LoRAs through ComfyUI (Settings → Local engine)",

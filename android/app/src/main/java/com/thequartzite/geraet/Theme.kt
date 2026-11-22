@@ -47,8 +47,7 @@ data class Palette(
         else -> t
     }
     fun tab(t: String): String = when {
-        retro || style == "soviet" -> t.uppercase()
-        style == "vapor" -> fullwidth(t.uppercase())
+        retro || style == "soviet" || style == "vapor" -> t.uppercase()
         style == "metro" -> t.lowercase()
         else -> t
     }

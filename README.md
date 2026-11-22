@@ -42,7 +42,7 @@
 
 **Local engine + LoRAs**: run your own checkpoints with any LoRAs from Civitai through ComfyUI, PixAI-style, on your own GPU. Browse and download LoRAs from inside the app. See [Local engine](#local-engine-comfyui).
 
-**Look**: retro phosphor-green or amber terminal themes (with scanlines, a boot screen and CRT static between batch images), or modern dark / light. GOOSE.SYS lives in the status bar and reacts to what's going on.
+**Look**: retro phosphor-green or amber terminal themes (with scanlines, a boot screen and CRT static between batch images), modern dark / light, or Frutiger Aero, Frutiger Metro, Soviet and Vaporwave (the goose gets an outfit for each). GOOSE.SYS lives in the status bar and reacts to what's going on.
 
 ## Install
 

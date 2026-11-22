@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.1
+- GOOSE.SYS pecks at a slice of bread while you wait for an image.
+- Timers: each image's time and the batch total, live while generating and kept in the image info.
+- Send to phone / PC with KDE Connect (right-click an image, or More ▾ on Android). Works for whole batches and stitched images.
+- New themes: Frutiger Aero, Frutiger Metro, Soviet and Vaporwave. The goose dresses up for each one.
+
 ## 2.1.0
 - **References** (NovelAI, V4.5): Precise Reference keeps a character, a style, or both; Vibe Transfer borrows an image's overall feel. Add images in the Images tab's References box, or right-click any result → *Use as reference*. Costs show on the Generate button: about 5 Anlas per image per Precise Reference; 2 Anlas once per new vibe (encoded vibes are cached and reused free). NovelAI hasn't enabled either for V5 yet.
 - **Local engine with LoRAs**: connect Gerät to ComfyUI running on your PC (Settings → Local engine). Your checkpoints appear in the model list as *Local · …*, with a LoRAs box to stack LoRAs at any weight, CLIP skip, live previews, img2img and batches. No Anlas.
