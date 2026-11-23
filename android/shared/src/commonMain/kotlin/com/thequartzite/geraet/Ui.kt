@@ -191,7 +191,7 @@ fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float
     Column(modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Dim(label, Modifier.weight(1f))
-            Text(if (decimals == 0) value.roundToInt().toString() else "%.${decimals}f".format(value),
+            Text(if (decimals == 0) value.roundToInt().toString() else fmt(value, decimals),
                 color = if (enabled) p.text else p.dim, style = MaterialTheme.typography.bodyMedium)
         }
         Slider(value, onChange, valueRange = range, steps = steps, enabled = enabled,

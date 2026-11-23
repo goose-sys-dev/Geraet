@@ -1,6 +1,5 @@
 package com.thequartzite.geraet
 
-import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -22,13 +21,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import kotlin.math.pow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -98,19 +97,22 @@ fun CrtStatic(key: Any?, enabled: Boolean, modifier: Modifier) {
     }
     if (t.value >= 1f) return
     val tint = if (p.retro) p.bright else Color.White
-    val noise = remember { arrayOfNulls<Bitmap>(1) }
     Canvas(modifier) {
         val tv = t.value
-        val strength = if (tv < 0.28f) 1f else Math.pow((1 - (tv - 0.28f) / 0.72f).toDouble(), 1.6).toFloat()
-        val nw = maxOf(1, (size.width / 9).toInt()); val nh = maxOf(1, (size.height / 9).toInt())
-        var bmp = noise[0]
-        if (bmp == null || bmp.width != nw || bmp.height != nh) { bmp = Bitmap.createBitmap(nw, nh, Bitmap.Config.ARGB_8888); noise[0] = bmp }
-        val px = IntArray(nw * nh)
-        val r = (tint.red * 255).toInt(); val g = (tint.green * 255).toInt(); val b = (tint.blue * 255).toInt()
-        for (i in px.indices) { val v = Random.nextInt(256); px[i] = (0xFF shl 24) or ((r * v / 255) shl 16) or ((g * v / 255) shl 8) or (b * v / 255) }
-        bmp!!.setPixels(px, 0, nw, 0, 0, nw, nh)
-        drawImage(bmp.asImageBitmap(), IntOffset.Zero, IntSize(nw, nh), IntOffset.Zero,
-            IntSize(size.width.toInt(), size.height.toInt()), alpha = 0.92f * strength, filterQuality = FilterQuality.None)
+        val strength = if (tv < 0.28f) 1f else (1 - (tv - 0.28f) / 0.72f).toDouble().pow(1.6).toFloat()
+        // Coarse noise drawn as blocks (works the same on Android and iPad).
+        val cell = 10f * density
+        drawRect(Color.Black.copy(alpha = 0.92f * strength))
+        var yy = 0f
+        while (yy < size.height) {
+            var xx = 0f
+            while (xx < size.width) {
+                val v = Random.nextInt(256) / 255f
+                if (v > 0.15f) drawRect(tint.copy(alpha = v * 0.92f * strength), Offset(xx, yy), Size(cell, cell))
+                xx += cell
+            }
+            yy += cell
+        }
         val bandH = size.height / 5
         val y = (((tv * 1.7f) % 1f) * (size.height + bandH)) - bandH
         drawRect(Color.Black.copy(alpha = 0.43f * strength), Offset(0f, y), Size(size.width, bandH))

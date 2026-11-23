@@ -1,8 +1,5 @@
 package com.thequartzite.geraet
 
-import android.content.Intent
-import android.net.Uri
-import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -27,21 +24,27 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
-import okhttp3.FormBody
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MultipartBody
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.net.SocketTimeoutException
-import java.net.URLDecoder
-import java.security.MessageDigest
-import java.security.SecureRandom
+import io.ktor.client.request.forms.FormDataContent
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.Parameters
+import io.ktor.http.decodeURLQueryComponent
+import io.ktor.http.encodeURLParameter
+import io.ktor.network.selector.SelectorManager
+import io.ktor.network.sockets.ServerSocket
+import io.ktor.network.sockets.aSocket
+import io.ktor.network.sockets.openReadChannel
+import io.ktor.network.sockets.openWriteChannel
+import io.ktor.utils.io.readUTF8Line
+import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withTimeout
 
 data class DaUploadRequest(val bytes: ByteArray, val name: String, val tags: String)
 
@@ -53,18 +56,15 @@ object DeviantArt {
 
     fun redirectUri(port: Int) = "http://localhost:$port/callback"
 
-    private fun b64url(b: ByteArray) = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
     fun pkcePair(): Pair<String, String> {
-        val v = b64url(ByteArray(48).also { SecureRandom().nextBytes(it) })
-        return v to b64url(MessageDigest.getInstance("SHA-256").digest(v.toByteArray()))
+        val v = B64.urlNoPad(randomBytes(48))
+        return v to B64.urlNoPad(sha256(v.encodeToByteArray()))
     }
 
     fun authorizeUrl(clientId: String, port: Int, challenge: String, state: String): String =
-        Uri.parse("$base/oauth2/authorize").buildUpon()
-            .appendQueryParameter("response_type", "code").appendQueryParameter("client_id", clientId)
-            .appendQueryParameter("redirect_uri", redirectUri(port)).appendQueryParameter("scope", SCOPES)
-            .appendQueryParameter("state", state).appendQueryParameter("code_challenge", challenge)
-            .appendQueryParameter("code_challenge_method", "S256").build().toString()
+        "$base/oauth2/authorize?" + listOf("response_type" to "code", "client_id" to clientId,
+            "redirect_uri" to redirectUri(port), "scope" to SCOPES, "state" to state, "code_challenge" to challenge,
+            "code_challenge_method" to "S256").joinToString("&") { (k, v) -> "$k=${v.encodeURLParameter()}" }
 
     /** DeviantArt sometimes reports errors with HTTP 200, so every body is inspected. */
     private fun check(o: JsonObject): JsonObject {
@@ -77,39 +77,30 @@ object DeviantArt {
         return o
     }
 
-    private fun send(req: Request): JsonObject {
-        val resp = try { Http.client.newCall(req).execute() } catch (e: java.io.IOException) {
-            throw ApiError("Could not reach DeviantArt: ${e.message}")
+    private suspend fun send(method: HttpMethod, url: String, token: String?, body: Any? = null): JsonObject {
+        val r = try { Http.call(method, url, token, body = body, raw = true) } catch (e: ApiError) {
+            throw ApiError("Could not reach DeviantArt: ${e.message?.removePrefix("Network error: ")}")
         }
-        resp.use {
-            val body = it.body?.string() ?: ""
-            val obj = try { JSON.parseToJsonElement(body) as? JsonObject } catch (_: Exception) { null }
-            if (!it.isSuccessful) {
-                if (obj != null) try { check(obj) } catch (e: ApiError) { throw ApiError("${e.message} (HTTP ${it.code})") }
-                throw ApiError("DeviantArt: HTTP ${it.code}")
-            }
-            return check(obj ?: throw ApiError("DeviantArt returned something that isn't JSON."))
+        val obj = try { JSON.parseToJsonElement(r.text) as? JsonObject } catch (_: Exception) { null }
+        if (r.code !in 200..299) {
+            if (obj != null) try { check(obj) } catch (e: ApiError) { throw ApiError("${e.message} (HTTP ${r.code})") }
+            throw ApiError("DeviantArt: HTTP ${r.code}")
         }
+        return check(obj ?: throw ApiError("DeviantArt returned something that isn't JSON."))
     }
 
-    private fun builder(url: String, token: String?) = Request.Builder().url(url)
-        .header("User-Agent", Http.userAgent()).header("Accept", "application/json")
-        .apply { if (token != null) header("Authorization", "Bearer $token") }
+    suspend fun postForm(url: String, fields: List<Pair<String, String>>, token: String? = null): JsonObject =
+        send(HttpMethod.Post, url, token, FormDataContent(Parameters.build { fields.forEach { (k, v) -> append(k, v) } }))
 
-    fun postForm(url: String, fields: List<Pair<String, String>>, token: String? = null): JsonObject {
-        val fb = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
-        return send(builder(url, token).post(fb).build())
-    }
-
-    fun exchange(clientId: String, secret: String, code: String, verifier: String, port: Int) = postForm("$base/oauth2/token",
+    suspend fun exchange(clientId: String, secret: String, code: String, verifier: String, port: Int) = postForm("$base/oauth2/token",
         listOf("grant_type" to "authorization_code", "code" to code, "client_id" to clientId,
             "redirect_uri" to redirectUri(port), "code_verifier" to verifier) + (if (secret.isNotBlank()) listOf("client_secret" to secret) else emptyList()))
 
-    fun refresh(clientId: String, secret: String, rt: String) = postForm("$base/oauth2/token",
+    suspend fun refresh(clientId: String, secret: String, rt: String) = postForm("$base/oauth2/token",
         listOf("grant_type" to "refresh_token", "refresh_token" to rt, "client_id" to clientId) +
             (if (secret.isNotBlank()) listOf("client_secret" to secret) else emptyList()))
 
-    fun whoami(token: String) = send(builder("$base/api/v1/oauth2/user/whoami", token).build()).str("username") ?: ""
+    suspend fun whoami(token: String) = send(HttpMethod.Get, "$base/api/v1/oauth2/user/whoami", token).str("username") ?: ""
 
     /** Letters, numbers and underscores only; phrases become one tag each ("silver hair" → silver_hair). */
     fun cleanTags(raw: String): List<String> {
@@ -126,16 +117,18 @@ object DeviantArt {
 
     data class Result(val url: String, val published: Boolean)
 
-    fun upload(token: String, png: ByteArray, filename: String, m: Meta, progress: (String) -> Unit): Result {
+    suspend fun upload(token: String, png: ByteArray, filename: String, m: Meta, progress: (String) -> Unit): Result {
         progress("Uploading to Sta.sh…")
         val safe = filename.filter { it.isLetterOrDigit() || it in "._-" }.ifEmpty { "image.png" }
-        val mime = "image/" + Storage.imageExt(png).replace("jpg", "jpeg")
-        val mb = MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addFormDataPart("title", m.title.take(50)).addFormDataPart("artist_comments", m.description)
-            .addFormDataPart("is_ai_generated", "true").addFormDataPart("noai", m.noai.toString())
-        m.tags.forEach { mb.addFormDataPart("tags[]", it) }
-        mb.addFormDataPart("file", safe, png.toRequestBody(mime.toMediaType()))
-        val sub = send(builder("$base/api/v1/oauth2/stash/submit", token).post(mb.build()).build())
+        val body = MultiPartFormDataContent(formData {
+            append("title", m.title.take(50)); append("artist_comments", m.description)
+            append("is_ai_generated", "true"); append("noai", m.noai.toString())
+            m.tags.forEach { append("tags[]", it) }
+            append("file", png, Headers.build {
+                append(HttpHeaders.ContentType, imageMime(png)); append(HttpHeaders.ContentDisposition, "filename=\"$safe\"")
+            })
+        })
+        val sub = send(HttpMethod.Post, "$base/api/v1/oauth2/stash/submit", token, body)
         val itemid = sub["itemid"]?.toString()?.trim('"')?.toLongOrNull()
             ?: throw ApiError("DeviantArt accepted the upload but didn't return a Sta.sh item id.")
         val stash = "https://sta.sh/0" + itemid.toString(16)
@@ -161,7 +154,7 @@ class DaAccount(private val app: AppState) {
     var linked by mutableStateOf(pr.str("da_refresh").isNotEmpty() || pr.str("da_access").isNotEmpty())
     var scope by mutableStateOf<String?>(pr.str("da_scope").ifEmpty { null })
     var linking by mutableStateOf(false)
-    @Volatile private var server: ServerSocket? = null
+    private var linkJob: Job? = null
 
     val canBrowse: Boolean? get() = scope?.split(" ")?.contains("browse")
 
@@ -171,14 +164,14 @@ class DaAccount(private val app: AppState) {
         tok.str("scope")?.let { scope = it; app.save("da_scope", it) }
         app.save("da_access", tok.str("access_token"))
         tok.str("refresh_token")?.let { app.save("da_refresh", it) }
-        app.save("da_expires", System.currentTimeMillis() + ((tok.num("expires_in") ?: 3600.0) * 1000).toLong())
+        app.save("da_expires", nowMs() + ((tok.num("expires_in") ?: 3600.0) * 1000).toLong())
         linked = true
     }
 
-    /** Blocking: returns a valid access token, refreshing it if needed. */
-    fun token(): String {
+    /** Returns a valid access token, refreshing it if needed. */
+    suspend fun token(): String {
         val acc = pr.str("da_access")
-        if (acc.isNotEmpty() && pr.long("da_expires", 0) > System.currentTimeMillis() + 60_000) return acc
+        if (acc.isNotEmpty() && pr.long("da_expires", 0) > nowMs() + 60_000) return acc
         val rt = pr.str("da_refresh")
         if (rt.isEmpty()) throw ApiError("DeviantArt isn't linked yet — open Settings → DeviantArt → Link account.")
         val tok = try { DeviantArt.refresh(clientId.trim(), secret.trim(), rt) } catch (e: ApiError) {
@@ -193,9 +186,9 @@ class DaAccount(private val app: AppState) {
         linked = false; username = ""; scope = null
     }
 
-    fun cancelLink() { try { server?.close() } catch (_: Exception) {} }
+    fun cancelLink() { linkJob?.cancel() }
 
-    /** Opens DeviantArt in the browser and waits for it to redirect back to localhost:<port>. */
+    /** Opens DeviantArt and waits for it to redirect back to localhost:<port>. */
     fun link() {
         if (clientId.isBlank()) return app.error("DeviantArt", "Paste your DeviantArt app's client_id first.")
         if (linking) return
@@ -203,71 +196,77 @@ class DaAccount(private val app: AppState) {
         val (verifier, challenge) = DeviantArt.pkcePair()
         val state = DeviantArt.pkcePair().first.take(24)
         val p = port
-        val ss = try { ServerSocket(p, 4, InetAddress.getByName("127.0.0.1")).apply { soTimeout = 300_000 } } catch (e: Exception) {
-            return app.error("DeviantArt", "Couldn't listen on localhost:$p (${e.message}). Pick another port, update the Redirect URI on DeviantArt, and try again.")
-        }
-        server = ss
         linking = true
-        app.status = "Waiting for DeviantArt in your browser…"
-        try {
-            app.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DeviantArt.authorizeUrl(clientId.trim(), p, challenge, state)))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (e: Exception) { ss.close(); linking = false; return app.error("DeviantArt", "Couldn't open a browser: ${e.message}") }
-        app.scope.launch {
+        linkJob = app.scope.launch {
+            val selector = SelectorManager(IO)
+            var server: ServerSocket? = null
             try {
-                val code = withContext(Dispatchers.IO) { waitForCode(ss, state) }
-                val tok = withContext(Dispatchers.IO) { DeviantArt.exchange(clientId.trim(), secret.trim(), code, verifier, p) }
+                server = try { withContext(IO) { aSocket(selector).tcp().bind("127.0.0.1", p) } } catch (e: Exception) {
+                    throw ApiError("Couldn't listen on localhost:$p (${e.message}). Pick another port, update the Redirect URI on DeviantArt, and try again.")
+                }
+                app.status = "Waiting for DeviantArt…"
+                platform.openAuthPage(DeviantArt.authorizeUrl(clientId.trim(), p, challenge, state))
+                val code = withContext(IO) { withTimeout(300_000) { waitForCode(server, state) } }
+                platform.closeAuthPage()
+                val tok = withContext(IO) { DeviantArt.exchange(clientId.trim(), secret.trim(), code, verifier, p) }
                 store(tok)
-                val name = withContext(Dispatchers.IO) { try { DeviantArt.whoami(tok.str("access_token")!!) } catch (_: Exception) { "" } }
+                val name = withContext(IO) { try { DeviantArt.whoami(tok.str("access_token")!!) } catch (_: Exception) { "" } }
                 username = name; app.save("da_username", name)
                 app.mascot(GooseState.DONE, 5000)
                 app.status = "DeviantArt linked" + (if (name.isNotEmpty()) " as $name." else ".")
-            } catch (e: SocketTimeoutException) { app.status = "DeviantArt linking timed out."
-            } catch (e: java.net.SocketException) { app.status = "DeviantArt linking cancelled."
-            } catch (e: Exception) { app.error("DeviantArt linking failed", e.message ?: e.toString())
-            } finally { linking = false; try { ss.close() } catch (_: Exception) {}; server = null }
-        }
-    }
-
-    private fun waitForCode(ss: ServerSocket, state: String): String {
-        while (true) {
-            ss.accept().use { sock ->
-                val line = sock.getInputStream().bufferedReader().readLine() ?: ""
-                val path = line.split(" ").getOrNull(1) ?: ""
-                val q = path.substringAfter('?', "").split("&").filter { "=" in it }
-                    .associate { it.substringBefore("=") to URLDecoder.decode(it.substringAfter("="), "UTF-8") }
-                val ok = path.startsWith("/callback") && q["state"] == state && q["code"] != null
-                val err = q["error_description"] ?: q["error"]
-                val msg = when {
-                    ok -> "Gerät is linked to DeviantArt. You can close this tab and go back to the app."
-                    err != null -> "DeviantArt said: $err"
-                    else -> null
-                }
-                if (msg != null || path.startsWith("/callback")) {
-                    val html = "<html><body style='background:#020904;color:#3dff7a;font:20px monospace;padding:2em'>" +
-                        "<h2>GERÄT</h2><p>${(msg ?: "Unexpected response.").replace("<", "&lt;")}</p></body></html>"
-                    val bytes = html.toByteArray()
-                    sock.getOutputStream().apply {
-                        write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
-                        write(bytes); flush()
-                    }
-                } else sock.getOutputStream().write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
-                if (ok) return q["code"]!!
-                if (err != null) throw ApiError("DeviantArt: $err")
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) { app.status = "DeviantArt linking timed out."
+            } catch (e: kotlinx.coroutines.CancellationException) { app.status = "DeviantArt linking cancelled."
+            } catch (e: Exception) { app.error("DeviantArt linking failed", errText(e))
+            } finally {
+                linking = false
+                try { server?.close() } catch (_: Exception) {}
+                selector.close()
+                platform.closeAuthPage()
             }
         }
     }
 
-    fun suggest(frag: String): List<NovelAI.Tag> {
+    private suspend fun waitForCode(ss: ServerSocket, state: String): String {
+        while (true) {
+            val sock = ss.accept()
+            try {
+                val line = sock.openReadChannel().readUTF8Line() ?: ""
+                val path = line.split(" ").getOrNull(1) ?: ""
+                val q = path.substringAfter('?', "").split("&").filter { "=" in it }
+                    .associate { it.substringBefore("=") to it.substringAfter("=").decodeURLQueryComponent(plusIsSpace = true) }
+                val ok = path.startsWith("/callback") && q["state"] == state && q["code"] != null
+                val err = q["error_description"] ?: q["error"]
+                val msg = when {
+                    ok -> "Gerät is linked to DeviantArt. You can close this page and go back to the app."
+                    err != null -> "DeviantArt said: $err"
+                    else -> null
+                }
+                val out = sock.openWriteChannel(autoFlush = true)
+                if (msg != null || path.startsWith("/callback")) {
+                    val html = "<html><head><meta name='viewport' content='width=device-width'></head>" +
+                        "<body style='background:#020904;color:#3dff7a;font:20px monospace;padding:2em'>" +
+                        "<h2>GERÄT</h2><p>${(msg ?: "Unexpected response.").replace("<", "&lt;")}</p></body></html>"
+                    val bytes = html.encodeToByteArray()
+                    out.writeFully(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\n" +
+                        "Connection: close\r\n\r\n").encodeToByteArray())
+                    out.writeFully(bytes)
+                } else out.writeFully("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encodeToByteArray())
+                out.flushAndClose()
+                if (ok) return q["code"]!!
+                if (err != null) throw ApiError("DeviantArt: $err")
+            } finally { sock.close() }
+        }
+    }
+
+    suspend fun suggest(frag: String): List<NovelAI.Tag> {
         val prefix = frag.trim().replace(' ', '_').filter { it.isLetterOrDigit() || it == '_' }
         if (prefix.length < 3 || !linked || canBrowse == false) return emptyList()
         val tok = token()
-        val url = Uri.parse("${DeviantArt.base}/api/v1/oauth2/browse/tags/search").buildUpon().appendQueryParameter("tag_name", prefix).build().toString()
-        val res = Request.Builder().url(url).header("User-Agent", Http.userAgent()).header("Authorization", "Bearer $tok")
-            .header("Accept", "application/json").build()
-        val body = try { Http.client.newCall(res).execute().use { if (it.code == 403) { scope = scope ?: "basic"; return emptyList() }; it.body?.string() ?: "" } }
-            catch (e: java.io.IOException) { return emptyList() }
-        val arr = try { JSON.parseToJsonElement(body).arr("results") } catch (_: Exception) { null } ?: return emptyList()
+        val r = try {
+            Http.call(HttpMethod.Get, "${DeviantArt.base}/api/v1/oauth2/browse/tags/search?tag_name=${prefix.encodeURLParameter()}", tok, raw = true)
+        } catch (e: ApiError) { return emptyList() }
+        if (r.code == 403) { scope = scope ?: "basic"; return emptyList() }
+        val arr = try { JSON.parseToJsonElement(r.text).arr("results") } catch (_: Exception) { null } ?: return emptyList()
         return arr.mapNotNull { it.str("tag_name") }.take(10).map { NovelAI.Tag(it) }
     }
 }
@@ -301,7 +300,7 @@ fun DaUploadDialog(app: AppState, req: DaUploadRequest, onClose: () -> Unit) {
     val p = LocalPalette.current
     val da = app.da
     val bmp = remember(req) { Storage.imageBitmap(req.bytes) }
-    val size = remember(req) { Storage.decode(req.bytes)?.let { "${it.width}×${it.height} px" } ?: "" }
+    val size = remember(req) { Img.size(req.bytes)?.let { "${it.first}×${it.second} px" } ?: "" }
     var title by remember { mutableStateOf(req.name.substringBeforeLast('.').take(50)) }
     var desc by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf(TextFieldValue(req.tags)) }
@@ -352,13 +351,13 @@ fun DaUploadDialog(app: AppState, req: DaUploadRequest, onClose: () -> Unit) {
                             classes.value.toList(), noai, comments, agree)
                         app.scope.launch {
                             try {
-                                val res = withContext(Dispatchers.IO) {
+                                val res = withContext(IO) {
                                     DeviantArt.upload(da.token(), req.bytes, req.name, meta) { s -> app.scope.launch { status = s } }
                                 }
                                 app.mascot(GooseState.DONE, 6000)
                                 app.dialog = com.thequartzite.geraet.Dialog(if (res.published) "Published" else "Uploaded to Sta.sh",
                                     (if (res.published) "It's live in your gallery:\n" else "Saved privately to Sta.sh:\n") + res.url, GooseState.DONE)
-                                try { app.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(res.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+                                try { platform.openUrl(res.url) } catch (_: Exception) {}
                                 onClose()
                             } catch (e: Exception) {
                                 status = ""; app.error("DeviantArt upload failed", e.message ?: e.toString())

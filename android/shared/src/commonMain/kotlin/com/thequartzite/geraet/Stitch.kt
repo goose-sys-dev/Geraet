@@ -1,14 +1,5 @@
 package com.thequartzite.geraet
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -34,67 +25,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class StitchItem(val id: Int, val bytes: ByteArray, val name: String, val thumb: ImageBitmap?, val w: Int, val h: Int)
 
 object Stitcher {
     const val MAX_DIM = 32767
-
-    private fun decodeFull(b: ByteArray): Bitmap = BitmapFactory.decodeByteArray(b, 0, b.size,
-        BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888; inScaled = false })
-        ?: throw ApiError("One of the images couldn't be read.")
-
-    /** Joins images edge to edge. Without [match] every source pixel is copied 1:1 (no resampling);
-     *  smaller images are aligned and the leftover space is filled with [background] (null = transparent). */
-    fun stitch(sources: List<ByteArray>, vertical: Boolean, align: String, gap: Int, background: Int?, match: Boolean): Bitmap {
-        var imgs = sources.map { decodeFull(it) }
-        if (match) {
-            if (vertical) { val t = imgs.minOf { it.width }; imgs = imgs.map { if (it.width == t) it else Bitmap.createScaledBitmap(it, t, maxOf(1, it.height * t / it.width), true) } }
-            else { val t = imgs.minOf { it.height }; imgs = imgs.map { if (it.height == t) it else Bitmap.createScaledBitmap(it, maxOf(1, it.width * t / it.height), t, true) } }
-        }
-        val w = if (vertical) imgs.maxOf { it.width } else imgs.sumOf { it.width } + gap * (imgs.size - 1)
-        val h = if (vertical) imgs.sumOf { it.height } + gap * (imgs.size - 1) else imgs.maxOf { it.height }
-        if (w > MAX_DIM || h > MAX_DIM) throw ApiError("The stitched image would be ${w}×$h — the limit is $MAX_DIM px on a side. Remove some images or turn on Match sizes.")
-        val out = try { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) } catch (e: OutOfMemoryError) {
-            throw ApiError("The stitched image (${w}×$h) is too large for this device's memory.")
-        }
-        out.eraseColor(background ?: 0)
-        val c = Canvas(out)
-        val paint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC); isFilterBitmap = false; isAntiAlias = false }
-        var pos = 0
-        for (im in imgs) {
-            if (vertical) {
-                val off = when (align) { "start" -> 0; "end" -> w - im.width; else -> (w - im.width) / 2 }
-                c.drawBitmap(im, off.toFloat(), pos.toFloat(), paint); pos += im.height + gap
-            } else {
-                val off = when (align) { "start" -> 0; "end" -> h - im.height; else -> (h - im.height) / 2 }
-                c.drawBitmap(im, pos.toFloat(), off.toFloat(), paint); pos += im.width + gap
-            }
-        }
-        return out
-    }
-
-    /** PNG is always lossless. */
-    fun png(b: Bitmap, opaque: Boolean): ByteArray {
-        if (opaque) b.setHasAlpha(false)
-        return ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-    }
-
-    /** A smaller copy for the screen; drawing huge bitmaps directly crashes Android's renderer. */
-    fun preview(b: Bitmap, max: Int = 4096): Bitmap {
-        val f = max.toFloat() / maxOf(b.width, b.height)
-        return if (f >= 1f) b else Bitmap.createScaledBitmap(b, maxOf(1, (b.width * f).toInt()), maxOf(1, (b.height * f).toInt()), true)
-    }
 }
 
 class StitchState(private val app: AppState) {
@@ -112,19 +51,15 @@ class StitchState(private val app: AppState) {
     private var nextId = 1
 
     fun add(bytes: ByteArray, name: String) {
-        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
-        if (o.outWidth <= 0) return app.flash("Skipped $name — not an image.")
-        val thumbOpts = BitmapFactory.Options().apply { inSampleSize = maxOf(1, maxOf(o.outWidth, o.outHeight) / 192) }
-        val thumb = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, thumbOpts)?.asImageBitmap()
-        items += StitchItem(nextId++, bytes, name, thumb, o.outWidth, o.outHeight)
+        val (w, h) = Img.size(bytes) ?: return app.flash("Skipped $name — not an image.")
+        items += StitchItem(nextId++, bytes, name, Img.thumb(bytes, 192), w, h)
     }
 
     fun move(i: Int, d: Int) { val j = i + d; if (j in items.indices) { val t = items[i]; items[i] = items[j]; items[j] = t } }
 
     fun bgColor(): Int? = when (bg) {
         "black" -> 0xFF000000.toInt(); "white" -> 0xFFFFFFFF.toInt()
-        "custom" -> try { android.graphics.Color.parseColor(custom.trim().let { if (it.startsWith("#")) it else "#$it" }) or 0xFF000000.toInt() } catch (_: Exception) { 0xFF000000.toInt() }
+        "custom" -> parseHexColor(custom) ?: 0xFF000000.toInt()
         else -> null
     }
 
@@ -140,31 +75,25 @@ class StitchState(private val app: AppState) {
         val srcs = items.map { it.bytes }
         val bgc = bgColor()
         try {
-            val (png, prev, dims) = withContext(Dispatchers.Default) {
-                val out = Stitcher.stitch(srcs, vertical, align, gap, bgc, match)
-                val png = Stitcher.png(out, opaque = bgc != null)
-                Triple(png, Stitcher.preview(out).asImageBitmap(), "${out.width}×${out.height}")
-            }
-            resultPng = png; preview = prev
-            info = "$dims px · ${items.size} image(s) · PNG %.1f MB".format(png.size / 1048576.0) + (if (match) "" else " · lossless, every pixel copied exactly")
+            val st = withContext(IO) { Img.stitch(srcs, vertical, align, gap, bgc, match) }
+            resultPng = st.png; preview = st.preview
+            info = "${st.width}×${st.height} px · ${items.size} image(s) · PNG ${fmt(st.png.size / 1048576.0, 1)} MB" +
+                (if (match) "" else " · lossless, every pixel copied exactly")
         } catch (e: ApiError) { resultPng = null; preview = null; info = e.message ?: ""
-        } catch (e: OutOfMemoryError) { resultPng = null; preview = null; info = "Not enough memory to stitch these images."
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: Throwable) { resultPng = null; preview = null; info = "Not enough memory to stitch these images."
         } finally { working = false }
     }
 
-    fun fileName() = "stitch_" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+    fun fileName() = "stitch_" + stamp()
 }
 
 @Composable
 fun StitchScreen(app: AppState, wide: Boolean) {
     val s = app.stitch
     val p = LocalPalette.current
-    val ctx = app.context
     var fullscreen by remember { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
-        if (uris.isNotEmpty()) app.run("Couldn't open images", { uris.map { Storage.read(ctx, it) to (it.lastPathSegment ?: "image") } },
-            onOk = { list -> list.forEach { (b, n) -> s.add(b, n) } })
-    }
+    val picker = rememberImagePicker(true) { files -> files.forEach { s.add(it.bytes, it.name) } }
     val key = s.items.map { it.id }.joinToString() + "|${s.vertical}|${s.align}|${s.gap}|${s.bg}|${s.custom}|${s.match}"
     LaunchedEffect(key) { delay(150); s.rebuild() }
     s.preview?.let { if (fullscreen) FullscreenViewer(it, s.info) { fullscreen = false } }
@@ -183,7 +112,7 @@ fun StitchScreen(app: AppState, wide: Boolean) {
             }
         }
         ButtonRow {
-            GhostButton("Add from gallery…", { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Modifier.weight(1f))
+            GhostButton("Add from gallery…", { picker() }, Modifier.weight(1f))
             GhostButton("Clear", { s.items.clear() }, enabled = s.items.isNotEmpty())
         }
     }
@@ -211,16 +140,16 @@ fun StitchScreen(app: AppState, wide: Boolean) {
             ButtonRow {
                 PrimaryButton("Save PNG", {
                     val b = png ?: return@PrimaryButton
-                    app.run("Couldn't save", { Storage.saveImage(ctx, b, s.fileName()) }, onOk = { app.flash("Saved to Pictures/NovelAI.") })
+                    app.run("Couldn't save", { Storage.saveImage(b, s.fileName()) }, onOk = { app.flash("Saved to ${platform.galleryName}.") })
                 }, Modifier.weight(1f), enabled = png != null)
                 GhostButton("Share", {
                     val b = png ?: return@GhostButton
-                    app.run("Couldn't share", { Storage.saveImage(ctx, b, s.fileName()) }, onOk = { u -> if (u != null) Storage.share(ctx, u, "image/png") })
+                    app.run("Couldn't share", { Storage.saveImage(b, s.fileName()) }, onOk = { u -> if (u != null) Storage.share(u) })
                 }, enabled = png != null)
                 GhostButton("To PC", {
                     val b = png ?: return@GhostButton
-                    app.run("Couldn't send", { Storage.saveImage(ctx, b, s.fileName()) }, onOk = { u ->
-                        if (u != null && !Storage.sendToPc(ctx, listOf(u))) app.flash("KDE Connect isn't installed — pick another way to send it.") })
+                    app.run("Couldn't send", { Storage.saveImage(b, s.fileName()) }, onOk = { u ->
+                        if (u != null && !Storage.sendToPc(listOf(u))) app.flash("KDE Connect isn't installed — pick another way to send it.") })
                 }, enabled = png != null)
                 GhostButton("DeviantArt…", { png?.let { app.daUpload = DaUploadRequest(it, s.fileName() + ".png", "novelai, aiart") } }, enabled = png != null)
             }

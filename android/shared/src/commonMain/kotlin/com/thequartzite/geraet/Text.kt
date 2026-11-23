@@ -1,7 +1,5 @@
 package com.thequartzite.geraet
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -43,7 +41,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,7 +66,7 @@ class GenSettings(private val app: AppState, private val prefix: String, maxToke
         app.save("${prefix}_topk", topK); app.save("${prefix}_minp", minP); app.save("${prefix}_freq", freq); app.save("${prefix}_pres", pres)
     }
 
-    fun r3(f: Float) = Math.round(f * 1000) / 1000.0
+    fun r3(f: Float) = kotlin.math.round(f * 1000.0) / 1000.0
     fun fill(b: kotlinx.serialization.json.JsonObjectBuilder) {
         b.put("max_tokens", maxTokens); b.put("temperature", r3(temperature)); b.put("top_p", r3(topP))
         b.put("min_p", r3(minP)); b.put("frequency_penalty", r3(freq)); b.put("presence_penalty", r3(pres))
@@ -156,7 +153,7 @@ class StoryState(private val app: AppState) {
         val token = app.token
         job = app.scope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                withContext(IO) {
                     NovelAI.streamText(token, false, body, { cancelled }, { st -> app.scope.launch { app.status = st } }) { chunk ->
                         app.scope.launch {
                             val t = text.text + chunk
@@ -204,15 +201,8 @@ private class AiTint(val start: Int, val len: Int, val color: androidx.compose.u
 fun StoryScreen(app: AppState, wide: Boolean) {
     val s = app.story
     val p = LocalPalette.current
-    val ctx = app.context
-    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        if (uri != null) app.run("Couldn't save", {
-            ctx.contentResolver.openOutputStream(uri)?.use { it.write(s.text.text.toByteArray()) } }, onOk = { app.flash("Story saved.") })
-    }
-    val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) app.run("Couldn't open", { String(Storage.read(ctx, uri)) }, onOk = {
-            s.text = TextFieldValue(it); s.genStart = -1; s.genLen = 0; s.persist() })
-    }
+    val saver = rememberTextSaver { app.flash("Story saved.") }
+    val opener = rememberTextOpener { text -> s.text = TextFieldValue(text); s.genStart = -1; s.genLen = 0; s.persist() }
     val editor = @Composable { mod: Modifier ->
         Box(mod.background(p.field).border(1.dp, p.faint).padding(10.dp)) {
             BasicTextField(
@@ -244,8 +234,8 @@ fun StoryScreen(app: AppState, wide: Boolean) {
         Heading("Stop sequences"); Field(s.stops, { s.stops = it }, placeholder = "comma separated, \\n for newline")
         GenSettingsPanel(s.gen)
         ButtonRow {
-            GhostButton("Open…", { opener.launch(arrayOf("text/*")) }, Modifier.weight(1f))
-            GhostButton("Save…", { saver.launch("story.txt") }, Modifier.weight(1f))
+            GhostButton("Open…", { opener() }, Modifier.weight(1f))
+            GhostButton("Save…", { saver("story.txt", s.text.text) }, Modifier.weight(1f))
             GhostButton("New", { s.clear() }, Modifier.weight(1f))
         }
         Dim("${s.text.text.split(Regex("\\s+")).count { it.isNotBlank() }} words")
@@ -325,7 +315,7 @@ class ChatState(private val app: AppState) {
         val token = app.token
         app.scope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                withContext(IO) {
                     NovelAI.streamText(token, true, body, { cancelled }, { st -> app.scope.launch { app.status = st } }) { chunk ->
                         app.scope.launch {
                             val last = messages.last()

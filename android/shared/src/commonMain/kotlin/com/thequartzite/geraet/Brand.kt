@@ -81,9 +81,9 @@ private val POSES = mapOf(
 
 private fun starPath(cx: Float, cy: Float, r: Float) = Path().apply {
     for (i in 0 until 10) {
-        val a = Math.PI / 2 + i * Math.PI / 5
+        val a = kotlin.math.PI / 2 + i * kotlin.math.PI / 5
         val rr = if (i % 2 == 0) r else r * 0.42f
-        val x = cx + rr * Math.cos(a).toFloat(); val y = cy - rr * Math.sin(a).toFloat()
+        val x = cx + rr * kotlin.math.cos(a).toFloat(); val y = cy - rr * kotlin.math.sin(a).toFloat()
         if (i == 0) moveTo(x, y) else lineTo(x, y)
     }
     close()

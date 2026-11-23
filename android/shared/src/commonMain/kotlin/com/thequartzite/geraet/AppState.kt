@@ -1,8 +1,5 @@
 package com.thequartzite.geraet
 
-import android.annotation.SuppressLint
-import android.content.Context
-import android.content.SharedPreferences
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -16,35 +13,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Private app preferences (stored in the app's own sandbox; other apps can't read them). */
-class Prefs(ctx: Context) {
-    private val sp: SharedPreferences = ctx.getSharedPreferences("geraet", Context.MODE_PRIVATE)
-    fun str(k: String, d: String = ""): String = sp.getString(k, d) ?: d
-    fun bool(k: String, d: Boolean): Boolean = sp.getBoolean(k, d)
-    fun int(k: String, d: Int): Int = sp.getInt(k, d)
-    fun float(k: String, d: Float): Float = sp.getFloat(k, d)
-    fun long(k: String, d: Long): Long = sp.getLong(k, d)
-    fun put(k: String, v: Any?) {
-        val e = sp.edit()
-        when (v) {
-            null -> e.remove(k)
-            is String -> e.putString(k, v)
-            is Boolean -> e.putBoolean(k, v)
-            is Int -> e.putInt(k, v)
-            is Float -> e.putFloat(k, v)
-            is Double -> e.putFloat(k, v.toFloat())
-            is Long -> e.putLong(k, v)
-            else -> e.putString(k, v.toString())
-        }
-        e.apply()
-    }
-}
-
 data class Dialog(val title: String, val message: String, val goose: GooseState = GooseState.ERROR)
 
-class AppState private constructor(ctx: Context) {
-    val context: Context = ctx.applicationContext
-    val prefs = Prefs(context)
+class AppState private constructor() {
+    val prefs: Prefs = platform.prefs
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     var themeKey by mutableStateOf(prefs.str("theme", "green"))
@@ -62,7 +34,7 @@ class AppState private constructor(ctx: Context) {
     val updater by lazy { Updater(this) }
     val local by lazy { LocalEngine(this) }
 
-    init { Refs.cacheDir = java.io.File(context.cacheDir, "vibes") }
+    init { Refs.cacheDir = platform.cacheDir.trimEnd('/') + "/vibes" }
     var daUpload by mutableStateOf<DaUploadRequest?>(null)
 
     var account by mutableStateOf<NovelAI.Account?>(null)
@@ -104,27 +76,28 @@ class AppState private constructor(ctx: Context) {
         val t = token
         if (t.isBlank()) { account = null; return }
         scope.launch {
-            try { account = withContext(Dispatchers.IO) { NovelAI.account(t) } }
+            try { account = withContext(IO) { NovelAI.account(t) } }
             catch (e: Exception) { if (!quiet) error("Couldn't load account info", e.message ?: e.toString()) }
         }
     }
 
     /** Runs blocking work off the main thread; errors become the goose error dialog. */
-    fun <T> run(title: String, work: () -> T, onOk: (T) -> Unit = {}, onFail: ((String) -> Unit)? = null): Job =
+    fun <T> run(title: String, work: suspend () -> T, onOk: (T) -> Unit = {}, onFail: ((String) -> Unit)? = null): Job =
         scope.launch {
             try {
-                val r = withContext(Dispatchers.IO) { work() }
+                val r = withContext(IO) { work() }
                 onOk(r)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val msg = if (e is ApiError) e.message ?: "" else "${e.javaClass.simpleName}: ${e.message}"
+                val msg = errText(e)
                 if (onFail != null) onFail(msg) else error(title, msg)
             }
         }
 
     companion object {
-        @SuppressLint("StaticFieldLeak") @Volatile private var inst: AppState? = null
-        fun get(ctx: Context): AppState = inst ?: synchronized(this) { inst ?: AppState(ctx).also { inst = it } }
+        private var inst: AppState? = null
+        /** The one app state; [platform] must be set first. */
+        fun get(): AppState = inst ?: AppState().also { inst = it }
     }
 }

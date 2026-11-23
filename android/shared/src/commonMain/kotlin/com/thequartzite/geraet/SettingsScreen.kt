@@ -31,7 +31,7 @@ fun SettingsScreen(app: AppState) {
                 HGap(12)
                 Column {
                     Text(if (p.retro) "GERÄT" else "Gerät", style = MaterialTheme.typography.headlineMedium, color = p.text)
-                    Dim("v${BuildConfig.VERSION_NAME} · unofficial NovelAI client")
+                    Dim("v$APP_VERSION · unofficial NovelAI client")
                 }
             }
 
@@ -45,7 +45,7 @@ fun SettingsScreen(app: AppState) {
                     GhostButton("Test", {
                         result = "Checking…"
                         app.run("Token check", { NovelAI.account(tok.trim()) },
-                            onOk = { a -> result = "✓ Works. Tier: ${NovelAI.tiers[a.tier]} · Anlas: %,d".format(a.anlas) },
+                            onOk = { a -> result = "✓ Works. Tier: ${NovelAI.tiers[a.tier]} · Anlas: ${grouped(a.anlas)}" },
                             onFail = { m -> result = "✗ $m" })
                     })
                 }
@@ -63,7 +63,7 @@ fun SettingsScreen(app: AppState) {
             ExtraSettings(app)
 
             Section("About") {
-                Dim("Gerät v${BuildConfig.VERSION_NAME} — an unofficial client for NovelAI image and text generation. " +
+                Dim("Gerät v$APP_VERSION — an unofficial client for NovelAI image and text generation. " +
                     "Not affiliated with Anlatan/NovelAI. Mascot: GOOSE.SYS.")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Goose(GooseState.IDLE, 64.dp, p.panel); Goose(GooseState.WORK, 64.dp, p.panel)

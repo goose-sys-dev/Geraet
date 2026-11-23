@@ -14,7 +14,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
+import org.jetbrains.compose.resources.Font
+import com.thequartzite.geraet.res.Res
+import com.thequartzite.geraet.res.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -86,8 +88,9 @@ fun palette(key: String) = PALETTES.firstOrNull { it.key == key } ?: PALETTES[0]
 
 val LocalPalette = staticCompositionLocalOf { PALETTES[0] }
 
-val Vt323 = FontFamily(Font(R.font.vt323))
-val PlexMono = FontFamily(Font(R.font.plex_mono), Font(R.font.plex_mono_bold, FontWeight.Bold))
+/** Bundled fonts, loaded through Compose resources (same files on Android and iPad). */
+val Vt323: FontFamily @Composable get() = FontFamily(Font(Res.font.vt323))
+val PlexMono: FontFamily @Composable get() = FontFamily(Font(Res.font.plex_mono), Font(Res.font.plex_mono_bold, FontWeight.Bold))
 
 /** Display font: VT323 on retro themes, the system font otherwise. */
 @Composable fun displayFont(): FontFamily = if (LocalPalette.current.retro) Vt323 else FontFamily.Default

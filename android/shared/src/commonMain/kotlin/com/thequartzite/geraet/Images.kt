@@ -1,9 +1,5 @@
 package com.thequartzite.geraet
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,20 +45,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.random.Random
 
-class GenImage(val bytes: ByteArray, val bitmap: ImageBitmap?, val seed: Long, var uri: Uri? = null, val secs: Double = 0.0)
+class GenImage(val bytes: ByteArray, val bitmap: ImageBitmap?, val seed: Long, var uri: String? = null, val secs: Double = 0.0)
 
-fun fmtSecs(t: Double): String = if (t < 60) "%.1f s".format(t) else "%d:%04.1f".format((t / 60).toInt(), t % 60)
+fun fmtSecs(t: Double): String = if (t < 60) fmt(t, 1) + " s" else "${(t / 60).toInt()}:" + fmt(t % 60, 1).padStart(4, '0')
 
 class Batch(val id: Int, val size: Int, val meta: String, val estimate: String) {
     val images = mutableStateListOf<GenImage>()
@@ -196,9 +188,9 @@ class ImagesState(private val app: AppState) {
     }
 
     fun setBase(bytes: ByteArray, source: String) {
-        val bmp = Storage.decode(bytes) ?: return app.error("Can't use that image", "It couldn't be read as an image.")
-        var w = bmp.width; var h = bmp.height
-        val f = minOf(1.0, 2048.0 / maxOf(w, h), Math.sqrt(1536.0 * 2048 / (w.toDouble() * h)))
+        val (w0, h0) = Img.size(bytes) ?: return app.error("Can't use that image", "It couldn't be read as an image.")
+        var w = w0; var h = h0
+        val f = minOf(1.0, 2048.0 / maxOf(w, h), kotlin.math.sqrt(1536.0 * 2048 / (w.toDouble() * h)))
         w = maxOf(64, (w * f).toInt() / 64 * 64); h = maxOf(64, (h * f).toInt() / 64 * 64)
         base = BaseImage(bytes, Storage.imageBitmap(bytes), w, h, source)
         width = w; height = h
@@ -230,18 +222,18 @@ class ImagesState(private val app: AppState) {
         val lorasNow = if (isLocal) loras.filter { it.name.isNotBlank() }.map { Comfy.Lora(it.name, it.strength.toDouble()) } else emptyList()
         val urlNow = app.local.url; val clipNow = clipSkip
         val meta = "$modelName · ${w}×$h · $st steps" +
-            (if (b != null) (if (isLocal) " · img2img (strength %.2f)".format(strength) else " · img2img (strength %.2f, noise %.2f)".format(strength, noise)) else "") +
-            (if (lorasNow.isNotEmpty()) " · LoRA " + lorasNow.joinToString(", ") { "%s %.2f".format(Comfy.displayName(it.name), it.strength) } else "") +
+            (if (b != null) (if (isLocal) " · img2img (strength ${fmt(strength, 2)})" else " · img2img (strength ${fmt(strength, 2)}, noise ${fmt(noise, 2)})") else "") +
+            (if (lorasNow.isNotEmpty()) " · LoRA " + lorasNow.joinToString(", ") { "${Comfy.displayName(it.name)} ${fmt(it.strength, 2)}" } else "") +
             (if (refItemsNow.isNotEmpty()) " · ${refItemsNow.size} ${if (refModeNow == "vibe") "vibe" else "reference"}(s)" else "")
         val batch = Batch(nextId++, count, meta, est.label)
         val anlasBefore = if (isLocal) null else app.account?.anlas
         running = true; cancelled = false
-        t0 = System.currentTimeMillis(); tImg = t0
+        t0 = nowMs(); tImg = t0
         markWaiting(true)
         ticker?.cancel()
         ticker = app.scope.launch {
             while (true) {
-                val now = System.currentTimeMillis()
+                val now = nowMs()
                 imgClock = fmtSecs((now - tImg) / 1000.0)
                 clock = imgClock + if (count > 1) " · batch " + fmtSecs((now - t0) / 1000.0) else ""
                 delay(100)
@@ -256,19 +248,19 @@ class ImagesState(private val app: AppState) {
         val rescaleNow = rescale.toDouble(); val schedNow = schedule; val varietyNow = variety
         job = app.scope.launch {
             try {
-                val baseB64 = if (b != null) withContext(Dispatchers.Default) { Storage.basePayload(b.bytes, w, h) } else null
+                val baseB64 = if (b != null) withContext(IO) { Storage.basePayload(b.bytes, w, h) } else null
                 var uploaded: String? = null
                 for (i in 0 until n) {
                     if (cancelled) break
                     val sd = if (baseSeed != null) (baseSeed + i) % 4294967296L else Random.nextLong(0, 4294967296L)
                     app.status = "Generating image ${i + 1} of $n…"
                     if (isLocal) {
-                        if (baseB64 != null && uploaded == null) uploaded = withContext(Dispatchers.IO) {
-                            Comfy.upload(urlNow, android.util.Base64.decode(baseB64, android.util.Base64.NO_WRAP))
+                        if (baseB64 != null && uploaded == null) uploaded = withContext(IO) {
+                            Comfy.upload(urlNow, B64.decode(baseB64))
                         }
                         val wf = Comfy.workflow(modelNow.removePrefix(Comfy.PREFIX), lorasNow, text, negNow, w, h, st, scaleNow,
                             smp, schedNow, sd, clipNow, uploaded, strengthNow)
-                        val got = withContext(Dispatchers.IO) {
+                        val got = withContext(IO) {
                             Comfy.run(urlNow, wf, { cancelled }, { bytes, step, total ->
                                 val bmp = Storage.imageBitmap(bytes)
                                 app.scope.launch {
@@ -284,7 +276,7 @@ class ImagesState(private val app: AppState) {
                     }
                     var payload: JsonObject = NovelAI.imagePayload(modelNow, text, negNow, w, h, st, scaleNow, rescaleNow, smp,
                         schedNow, sd, varietyNow, chars, baseB64?.let { NovelAI.Base(it, strengthNow, noiseNow) })
-                    if (refItemsNow.isNotEmpty()) payload = withContext(Dispatchers.IO) {
+                    if (refItemsNow.isNotEmpty()) payload = withContext(IO) {
                         Refs.attach(payload, refModeNow, refItemsNow, token) { st2 -> app.scope.launch { app.status = st2 } }
                     }
                     app.status = "Generating image ${i + 1} of $n…"
@@ -293,7 +285,7 @@ class ImagesState(private val app: AppState) {
                     while (true) {
                         try {
                             val pl = payload
-                            imgs = withContext(Dispatchers.IO) {
+                            imgs = withContext(IO) {
                                 NovelAI.generate(token, pl, liveNow, { cancelled }) { bytes, step, total ->
                                     val bmp = Storage.imageBitmap(bytes)
                                     app.scope.launch {
@@ -320,11 +312,11 @@ class ImagesState(private val app: AppState) {
                     app.mascot(GooseState.DONE, 6000)
                     // Report the actual cost from the balance before and after.
                     if (anlasBefore != null) {
-                        val after = withContext(Dispatchers.IO) { try { NovelAI.account(token) } catch (_: Exception) { null } }
+                        val after = withContext(IO) { try { NovelAI.account(token) } catch (_: Exception) { null } }
                         if (after != null) {
                             app.account = after
                             val used = anlasBefore - after.anlas
-                            batch.costText = if (used <= 0) "no Anlas used" else "used %,d Anlas".format(used)
+                            batch.costText = if (used <= 0) "no Anlas used" else "used ${grouped(used)} Anlas"
                             app.status = "Finished — ${batch.costText} (estimate was ${batch.estimate})."
                         }
                     } else app.status = "Finished."
@@ -334,23 +326,23 @@ class ImagesState(private val app: AppState) {
                 throw e
             } catch (e: Exception) {
                 if (current == null) viewerGoose = GooseState.ERROR
-                app.error("Image generation failed", if (e is ApiError) e.message ?: "" else "${e.javaClass.simpleName}: ${e.message}")
+                app.error("Image generation failed", errText(e))
             } finally {
                 running = false; preview = null
                 ticker?.cancel(); markWaiting(false)
-                batch.secs = (System.currentTimeMillis() - t0) / 1000.0
+                batch.secs = (nowMs() - t0) / 1000.0
                 app.busy("image", false)
             }
         }
     }
 
     private suspend fun addResult(batch: Batch, bytes: ByteArray, sd: Long, i: Int, n: Int) {
-        val now = System.currentTimeMillis()
+        val now = nowMs()
         val gi = GenImage(bytes, Storage.imageBitmap(bytes), sd, secs = (now - tImg) / 1000.0)
         tImg = now
         if (i + 1 < n) markWaiting(true)
-        if (autosave) gi.uri = withContext(Dispatchers.IO) {
-            Storage.saveImage(app.context, bytes, SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + "_$sd")
+        if (autosave) gi.uri = withContext(IO) {
+            Storage.saveImage(bytes, stamp() + "_$sd")
         }
         batch.images += gi
         batch.selected = batch.images.size - 1
@@ -369,7 +361,7 @@ class ImagesState(private val app: AppState) {
         if (user && changed && app.crtStatic) staticKey++
     }
 
-    fun suggest(frag: String): List<NovelAI.Tag> {
+    suspend fun suggest(frag: String): List<NovelAI.Tag> {
         val t = app.token
         if (t.isBlank()) return emptyList()
         val m = if (local() || model.startsWith("nai-diffusion-5")) "nai-diffusion-4-5-full" else model
@@ -432,7 +424,6 @@ private fun infoLine(s: ImagesState): String {
 @Composable
 private fun ResultPanel(app: AppState, s: ImagesState) {
     val p = LocalPalette.current
-    val ctx = app.context
     if (s.running && s.waiting && (s.current != null)) {
         Row(Modifier.fillMaxWidth().background(p.panel).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Goose(GooseState.PECK, 48.dp, p.panel)
@@ -449,13 +440,13 @@ private fun ResultPanel(app: AppState, s: ImagesState) {
     }
     val im = s.currentImage()
     if (im != null) {
-        Dim(infoLine(s) + (if (im.uri != null) " · saved to Pictures/NovelAI" else ""))
+        Dim(infoLine(s) + (if (im.uri != null) " · saved to ${platform.galleryName}" else ""))
         var menu by remember { mutableStateOf(false) }
         ButtonRow {
             GhostButton("Use as base", { s.setBase(im.bytes, "seed ${im.seed}") }, Modifier.weight(1f))
             GhostButton("Share", {
-                val uri = im.uri ?: Storage.saveImage(ctx, im.bytes, "novelai_${im.seed}").also { im.uri = it }
-                if (uri != null) Storage.share(ctx, uri, "image/" + Storage.imageExt(im.bytes).replace("jpg", "jpeg"))
+                app.run("Couldn't share", { im.uri ?: Storage.saveImage(im.bytes, "novelai_${im.seed}").also { im.uri = it } },
+                    onOk = { uri -> if (uri != null) Storage.share(uri) })
             }, Modifier.weight(1f))
             Box {
                 GhostButton("More ▾", { menu = true })
@@ -463,17 +454,19 @@ private fun ResultPanel(app: AppState, s: ImagesState) {
                     DropdownMenuItem({ Text("Reuse seed", color = p.text) }, { s.seed = im.seed.toString(); menu = false })
                     if (!s.local()) DropdownMenuItem({ Text("Use as reference", color = p.text) }, { s.addRef(im.bytes, "seed ${im.seed}"); menu = false })
                     if (im.uri == null) DropdownMenuItem({ Text("Save to gallery", color = p.text) }, {
-                        im.uri = Storage.saveImage(ctx, im.bytes, "novelai_${im.seed}"); app.flash("Saved to Pictures/NovelAI."); menu = false })
+                        menu = false
+                        app.run("Couldn't save", { Storage.saveImage(im.bytes, "novelai_${im.seed}") },
+                            onOk = { u -> im.uri = u; app.flash("Saved to ${platform.galleryName}.") }) })
                     DropdownMenuItem({ Text("Send to PC (KDE Connect)", color = p.text) }, {
                         menu = false
-                        app.run("Couldn't send", { listOf(im.uri ?: Storage.saveImage(ctx, im.bytes, "novelai_${im.seed}").also { im.uri = it }) },
-                            onOk = { u -> if (!Storage.sendToPc(ctx, u.filterNotNull())) app.flash("KDE Connect isn't installed — pick another way to send it.") })
+                        app.run("Couldn't send", { listOf(im.uri ?: Storage.saveImage(im.bytes, "novelai_${im.seed}").also { im.uri = it }) },
+                            onOk = { u -> if (!Storage.sendToPc(u.filterNotNull())) app.flash("KDE Connect isn't installed — pick another way to send it.") })
                     })
                     val cb = s.current
                     if (cb != null && cb.images.size > 1) DropdownMenuItem({ Text("Send whole batch to PC", color = p.text) }, {
                         menu = false
-                        app.run("Couldn't send", { cb.images.map { g -> g.uri ?: Storage.saveImage(ctx, g.bytes, "novelai_${g.seed}").also { g.uri = it } } },
-                            onOk = { u -> if (!Storage.sendToPc(ctx, u.filterNotNull())) app.flash("KDE Connect isn't installed — pick another way to send them.") })
+                        app.run("Couldn't send", { cb.images.map { g -> g.uri ?: Storage.saveImage(g.bytes, "novelai_${g.seed}").also { g.uri = it } } },
+                            onOk = { u -> if (!Storage.sendToPc(u.filterNotNull())) app.flash("KDE Connect isn't installed — pick another way to send them.") })
                     })
                     DropdownMenuItem({ Text("Send to Stitch", color = p.text) }, {
                         app.stitch.add(im.bytes, "seed ${im.seed}"); app.flash("Added to Stitch (${app.stitch.items.size})."); menu = false })
@@ -549,13 +542,8 @@ private fun GenerateBar(app: AppState, s: ImagesState) {
 @Composable
 private fun ImageControls(app: AppState, s: ImagesState) {
     val p = LocalPalette.current
-    val ctx = app.context
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) app.run("Couldn't open image", { Storage.read(ctx, uri) }, onOk = { s.setBase(it, "from your gallery") })
-    }
-    val refPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) app.run("Couldn't open image", { Storage.read(ctx, uri) }, onOk = { s.addRef(it, "from your gallery") })
-    }
+    val picker = rememberImagePicker(false) { files -> files.firstOrNull()?.let { s.setBase(it.bytes, "from your gallery") } }
+    val refPicker = rememberImagePicker(false) { files -> files.firstOrNull()?.let { s.addRef(it.bytes, "from your gallery") } }
     Chooser("Model", s.modelOptions(), s.model, { s.chooseModel(it) })
     if (s.local()) Dim("Local engine · LoRAs below · no Anlas")
     Heading("Prompt")
@@ -570,7 +558,7 @@ private fun ImageControls(app: AppState, s: ImagesState) {
         val b = s.base
         if (b == null) {
             Dim("No base image. Tap “Use as base” under any generated image, or pick one from your gallery.")
-            GhostButton("Pick from gallery…", { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+            GhostButton("Pick from gallery…", { picker() })
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 b.bitmap?.let { Image(it, null, Modifier.size(72.dp).border(1.dp, p.dim), contentScale = ContentScale.Crop) }
@@ -578,7 +566,7 @@ private fun ImageControls(app: AppState, s: ImagesState) {
                 Column(Modifier.weight(1f)) {
                     Dim("${b.w}×${b.h} · ${b.source}")
                     ButtonRow {
-                        GhostButton("Change…", { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+                        GhostButton("Change…", { picker() })
                         GhostButton("Remove", { s.base = null })
                     }
                 }
@@ -604,7 +592,7 @@ private fun ImageControls(app: AppState, s: ImagesState) {
                 SliderRow(if (s.refMode == "precise") "Fidelity" else "Information extracted", r.second, 0f..1f, { r.second = it })
             }
         }
-        if (s.refs.size < Refs.MAX) GhostButton("+ Add reference…", { refPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+        if (s.refs.size < Refs.MAX) GhostButton("+ Add reference…", { refPicker() })
         Dim(when {
             !s.refsSupported() -> "⚠ Only works with " + (if (s.refMode == "precise") "V4.5" else "V4 and V4.5") + " models — NovelAI hasn't added it to this one yet."
             s.refMode == "precise" -> "Copies a character, a style, or both. About ${Refs.PRECISE_COST} Anlas per image for each reference."

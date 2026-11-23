@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
@@ -52,7 +51,7 @@ fun insertTag(v: TextFieldValue, tag: String): TextFieldValue {
     return TextFieldValue(text, TextRange(start + ins.length))
 }
 
-fun fmtCount(n: Int): String = when { n >= 10000 -> "10k+"; n >= 1000 -> "%.1fk".format(n / 1000.0); else -> n.toString() }
+fun fmtCount(n: Int): String = when { n >= 10000 -> "10k+"; n >= 1000 -> fmt(n / 1000.0, 1) + "k"; else -> n.toString() }
 
 /**
  * A text field that suggests tags as you type; tap a chip to insert it.
@@ -60,7 +59,7 @@ fun fmtCount(n: Int): String = when { n >= 10000 -> "10k+"; n >= 1000 -> "%.1fk"
  */
 @Composable
 fun TagField(
-    value: TextFieldValue, onChange: (TextFieldValue) -> Unit, suggest: (String) -> List<NovelAI.Tag>,
+    value: TextFieldValue, onChange: (TextFieldValue) -> Unit, suggest: suspend (String) -> List<NovelAI.Tag>,
     modifier: Modifier = Modifier, enabled: Boolean = true, minChars: Int = 2, placeholder: String? = null,
     minLines: Int = 1, singleLine: Boolean = false, onError: (String) -> Unit = {},
 ) {
@@ -74,7 +73,7 @@ fun TagField(
         if (!enabled || q.length < minChars || q.replace(".", "").all { it.isDigit() } || q == suppressed) { tags = emptyList(); return@LaunchedEffect }
         delay(220)
         tags = cache[q.lowercase()] ?: try {
-            withContext(Dispatchers.IO) { suggest(q) }.also { cache[q.lowercase()] = it }
+            withContext(IO) { suggest(q) }.also { cache[q.lowercase()] = it }
         } catch (e: Exception) { onError(e.message ?: e.toString()); emptyList() }
     }
     Column(modifier.fillMaxWidth()) {

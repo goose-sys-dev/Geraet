@@ -1,15 +1,26 @@
 package com.thequartzite.geraet
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.util.Base64
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.encodeURLParameter
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readBytes
+import io.ktor.websocket.readText
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import okio.Path.Companion.toPath
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -20,21 +31,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MultipartBody
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
-import okio.ByteString
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.net.URLEncoder
-import java.security.MessageDigest
-import java.util.UUID
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 
 // ---------------------------------------------------------------------------- NovelAI references
 
@@ -44,56 +40,44 @@ object Refs {
     const val PRECISE_COST = 5
     const val VIBE_COST = 2
     const val MAX = 4
-    var cacheDir: File? = null
+    var cacheDir: String? = null
 
     fun supportsVibe(m: String) = m.startsWith("nai-diffusion-4")
     fun supportsPrecise(m: String) = m.startsWith("nai-diffusion-4-5")
 
     data class Prepared(val precise: String, val vibe: String, val w: Int, val h: Int)
 
-    private fun b64png(b: Bitmap): String = Base64.encodeToString(
-        ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray(), Base64.NO_WRAP)
-
     /** Precise Reference letterboxed onto one of NovelAI's canvases; Vibe Transfer at most 1536 px. */
     fun prepare(bytes: ByteArray): Prepared {
-        val src = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: throw ApiError("That file couldn't be read as an image.")
-        val w = src.width; val h = src.height
-        val (cw, ch) = CANVASES.minBy { Math.abs(it.first.toDouble() / it.second - w.toDouble() / h) }
-        val f = minOf(cw.toFloat() / w, ch.toFloat() / h)
-        val sw = maxOf(1, (w * f).toInt()); val sh = maxOf(1, (h * f).toInt())
-        val canvas = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF000000.toInt()) }
-        Canvas(canvas).drawBitmap(Bitmap.createScaledBitmap(src, sw, sh, true), ((cw - sw) / 2).toFloat(), ((ch - sh) / 2).toFloat(), Paint(Paint.FILTER_BITMAP_FLAG))
-        canvas.setHasAlpha(false)
-        val vf = minOf(1f, 1536f / maxOf(w, h))
-        val vibe = if (vf < 1f) Bitmap.createScaledBitmap(src, (w * vf).toInt(), (h * vf).toInt(), true) else src
-        return Prepared(b64png(canvas), b64png(vibe), w, h)
+        val (w, h) = Img.size(bytes) ?: throw ApiError("That file couldn't be read as an image.")
+        val (cw, ch) = CANVASES.minBy { kotlin.math.abs(it.first.toDouble() / it.second - w.toDouble() / h) }
+        return Prepared(B64.encode(Img.letterboxPng(bytes, cw, ch)), B64.encode(Img.fitPng(bytes, 1536)), w, h)
     }
 
-    private fun key(b64: String, info: Double, model: String): String {
-        val h = MessageDigest.getInstance("SHA-256").digest(b64.toByteArray()).joinToString("") { "%02x".format(it) }.take(32)
-        return "${h}_${Math.round(info * 100) / 100.0}_$model"
-    }
-    fun isCached(b64: String, info: Double, model: String) = cacheDir?.let { File(it, key(b64, info, model) + ".vibe").exists() } ?: false
+    private fun key(b64: String, info: Double, model: String): String =
+        "${sha256Hex(b64.encodeToByteArray()).take(32)}_${round2(info)}_$model"
+    private fun file(b64: String, info: Double, model: String) = cacheDir?.let { "$it/${key(b64, info, model)}.vibe".toPath() }
+    fun isCached(b64: String, info: Double, model: String) = file(b64, info, model)?.let { fileSystem.exists(it) } ?: false
 
-    fun encodeVibe(token: String, b64: String, info: Double, model: String): String {
-        val f = cacheDir?.let { File(it, key(b64, info, model) + ".vibe") }
-        if (f != null && f.exists()) return f.readText().trim()
-        val body = buildJsonObject { put("image", b64); put("information_extracted", Math.round(info * 100) / 100.0); put("model", model) }
-        val raw = Http.postJson("${NovelAI.imageBase}/ai/encode-vibe", token, body, "*/*").use { it.body?.bytes() ?: ByteArray(0) }
+    suspend fun encodeVibe(token: String, b64: String, info: Double, model: String): String {
+        val f = file(b64, info, model)
+        if (f != null && fileSystem.exists(f)) return fileSystem.read(f) { readUtf8() }.trim()
+        val body = buildJsonObject { put("image", b64); put("information_extracted", round2(info)); put("model", model) }
+        val raw = Http.postJson("${NovelAI.imageBase}/ai/encode-vibe", token, body, "*/*").bytes
         if (raw.isEmpty() || raw[0] == '{'.code.toByte()) throw ApiError("NovelAI didn't return a vibe encoding.")
-        val enc = Base64.encodeToString(raw, Base64.NO_WRAP)
-        f?.let { it.parentFile?.mkdirs(); it.writeText(enc) }
+        val enc = B64.encode(raw)
+        if (f != null) { f.parent?.let { fileSystem.createDirectories(it) }; fileSystem.write(f) { writeUtf8(enc) } }
         return enc
     }
 
     data class Item(val image: String, val type: String, val strength: Double, val second: Double)
 
     /** Returns the payload with reference fields added. Encodes vibes (network), so call off the main thread. */
-    fun attach(payload: JsonObject, mode: String, items: List<Item>, token: String, progress: (String) -> Unit): JsonObject {
+    suspend fun attach(payload: JsonObject, mode: String, items: List<Item>, token: String, progress: (String) -> Unit): JsonObject {
         if (items.isEmpty()) return payload
         val model = payload.str("model") ?: ""
         val p = payload["parameters"]!!.jsonObject.toMutableMap()
-        fun r2(d: Double) = JsonPrimitive(Math.round(d * 100) / 100.0)
+        fun r2(d: Double) = JsonPrimitive(round2(d))
         if (mode == "precise") {
             p["director_reference_images"] = JsonArray(items.map { JsonPrimitive(it.image) })
             p["director_reference_descriptions"] = buildJsonArray {
@@ -151,38 +135,34 @@ object Comfy {
     fun displayName(f: String) = f.replace('\\', '/').substringAfterLast('/').let { if ('.' in it) it.substringBeforeLast('.') else it }
     fun url(base: String): String = base.trim().trimEnd('/').ifEmpty { DEFAULT_URL }.let { if (it.startsWith("http")) it else "http://$it" }
 
-    private fun call(base: String, path: String, body: okhttp3.RequestBody? = null, timeout: Long = 30): ByteArray {
-        val b = Request.Builder().url(url(base) + path).header("User-Agent", Http.userAgent())
-        if (body != null) b.post(body)
-        val client = Http.client.newBuilder().readTimeout(timeout, TimeUnit.SECONDS).build()
-        val resp = try { client.newCall(b.build()).execute() } catch (e: java.io.IOException) {
-            throw ApiError("Couldn't reach ComfyUI at ${url(base)} (${e.message}). Is it running with --listen, " +
-                "and is this device on the same network?")
+    private suspend fun call(base: String, path: String, body: Any? = null): ByteArray {
+        val r = try {
+            Http.call(if (body != null) HttpMethod.Post else HttpMethod.Get, url(base) + path, accept = "*/*", body = body, raw = true)
+        } catch (e: ApiError) {
+            throw ApiError("Couldn't reach ComfyUI at ${url(base)} (${e.message?.removePrefix("Network error: ")}). " +
+                "Is it running with --listen, and is this device on the same network?")
         }
-        resp.use {
-            val bytes = it.body?.bytes() ?: ByteArray(0)
-            if (!it.isSuccessful) {
-                val txt = String(bytes).take(500)
-                val msg = try {
-                    val o = JSON.parseToJsonElement(txt)
-                    (o.obj("error")?.str("message") ?: txt) + (o.obj("node_errors")?.values?.flatMap { ne ->
-                        (ne.arr("errors") ?: JsonArray(emptyList())).map { e -> "${e.str("message")} (${e.str("details")})" }
-                    }?.takeIf { l -> l.isNotEmpty() }?.joinToString("; ", " — ") ?: "")
-                } catch (_: Exception) { txt }
-                throw ApiError("ComfyUI: HTTP ${it.code} $msg".trim())
-            }
-            return bytes
+        if (r.code !in 200..299) {
+            val txt = r.text.take(500)
+            val msg = try {
+                val o = JSON.parseToJsonElement(txt)
+                (o.obj("error")?.str("message") ?: txt) + (o.obj("node_errors")?.values?.flatMap { ne ->
+                    (ne.arr("errors") ?: JsonArray(emptyList())).map { e -> "${e.str("message")} (${e.str("details")})" }
+                }?.takeIf { l -> l.isNotEmpty() }?.joinToString("; ", " — ") ?: "")
+            } catch (_: Exception) { txt }
+            throw ApiError("ComfyUI: HTTP ${r.code} $msg".trim())
         }
+        return r.bytes
     }
-    private fun json(base: String, path: String, body: JsonElement? = null, timeout: Long = 30): JsonElement =
-        try { JSON.parseToJsonElement(String(call(base, path, body?.toString()?.toRequestBody(JSON_MEDIA), timeout))) }
+    private suspend fun json(base: String, path: String, body: JsonElement? = null): JsonElement =
+        try { JSON.parseToJsonElement(call(base, path, body).decodeToString()) }
         catch (e: ApiError) { throw e } catch (e: Exception) { throw ApiError("ComfyUI returned something that isn't JSON — is that address really ComfyUI?") }
 
     data class Models(val checkpoints: List<String>, val loras: List<String>)
 
-    fun models(base: String): Models {
-        fun options(node: String, field: String): List<String> {
-            val spec = json(base, "/object_info/$node", timeout = 15).obj(node).obj("input").obj("required").arr(field) ?: return emptyList()
+    suspend fun models(base: String): Models {
+        suspend fun options(node: String, field: String): List<String> {
+            val spec = json(base, "/object_info/$node").obj(node).obj("input").obj("required").arr(field) ?: return emptyList()
             val first = spec.getOrNull(0)
             if (first is JsonArray) return first.map { (it as JsonPrimitive).content }
             if (first is JsonPrimitive && spec.size > 1) return spec[1].arr("options")?.map { (it as JsonPrimitive).content } ?: emptyList()
@@ -196,7 +176,7 @@ object Comfy {
     fun workflow(ckpt: String, loras: List<Lora>, prompt: String, negative: String, w: Int, h: Int, steps: Int, cfg: Double,
                  sampler: String, schedule: String, seed: Long, clipSkip: Int, baseName: String?, denoise: Double): JsonObject {
         fun ref(id: String, i: Int) = buildJsonArray { add(JsonPrimitive(id)); add(JsonPrimitive(i)) }
-        fun r2(d: Double) = Math.round(d * 100) / 100.0
+        fun r2(d: Double) = round2(d)
         val nodes = linkedMapOf<String, JsonElement>()
         nodes["1"] = buildJsonObject { put("class_type", "CheckpointLoaderSimple"); putJsonObject("inputs") { put("ckpt_name", ckpt) } }
         var model = ref("1", 0); var clip = ref("1", 1)
@@ -230,11 +210,14 @@ object Comfy {
         return JsonObject(wf + ("5" to JsonObject(n5 + ("inputs" to inputs))))
     }
 
-    fun upload(base: String, png: ByteArray): String {
-        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addFormDataPart("image", "geraet_base.png", png.toRequestBody("image/png".toMediaType()))
-            .addFormDataPart("overwrite", "true").build()
-        val res = JSON.parseToJsonElement(String(call(base, "/upload/image", body, 120)))
+    suspend fun upload(base: String, png: ByteArray): String {
+        val body = MultiPartFormDataContent(formData {
+            append("image", png, Headers.build {
+                append(HttpHeaders.ContentType, "image/png"); append(HttpHeaders.ContentDisposition, "filename=\"geraet_base.png\"")
+            })
+            append("overwrite", "true")
+        })
+        val res = JSON.parseToJsonElement(call(base, "/upload/image", body).decodeToString())
         val name = res.str("name") ?: throw ApiError("ComfyUI didn't accept the base image.")
         val sub = res.str("subfolder") ?: ""
         return if (sub.isNotEmpty()) "$sub/$name" else name
@@ -243,32 +226,36 @@ object Comfy {
     private sealed class Ev { class Text(val s: String) : Ev(); class Bin(val b: ByteArray) : Ev(); object Closed : Ev() }
 
     /** Queues the job, streams previews over the websocket, returns the saved image(s). Empty if cancelled. */
-    fun run(base: String, wf: JsonObject, cancelled: () -> Boolean, onPreview: (ByteArray, Int, Int) -> Unit,
-            onProgress: (Int, Int) -> Unit): List<ByteArray> {
-        val clientId = UUID.randomUUID().toString().replace("-", "")
-        val events = LinkedBlockingQueue<Ev>()
-        var ws: WebSocket? = try {
-            Http.client.newWebSocket(Request.Builder().url(url(base).replaceFirst("http", "ws") + "/ws?clientId=$clientId").build(),
-                object : WebSocketListener() {
-                    override fun onMessage(webSocket: WebSocket, text: String) { events.add(Ev.Text(text)) }
-                    override fun onMessage(webSocket: WebSocket, bytes: ByteString) { events.add(Ev.Bin(bytes.toByteArray())) }
-                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { events.add(Ev.Closed) }
-                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { events.add(Ev.Closed) }
-                })
-        } catch (_: Exception) { null }
+    suspend fun run(base: String, wf: JsonObject, cancelled: () -> Boolean, onPreview: (ByteArray, Int, Int) -> Unit,
+                    onProgress: (Int, Int) -> Unit): List<ByteArray> = coroutineScope {
+        val clientId = hex(randomBytes(16))
+        val events = Channel<Ev>(Channel.UNLIMITED)
+        var wsOpen = true
+        val wsJob = launch {
+            try {
+                Http.client.webSocket(url(base).replaceFirst("http", "ws") + "/ws?clientId=$clientId") {
+                    for (frame in incoming) when (frame) {
+                        is Frame.Text -> events.send(Ev.Text(frame.readText()))
+                        is Frame.Binary -> events.send(Ev.Bin(frame.readBytes()))
+                        else -> {}
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
+            events.send(Ev.Closed)
+        }
         try {
-            Thread.sleep(150)   // let the socket register before the job starts
+            delay(200)   // let the socket register before the job starts
             val res = json(base, "/prompt", buildJsonObject { put("prompt", wf); put("client_id", clientId) })
             val pid = res.str("prompt_id") ?: throw ApiError("ComfyUI didn't queue the job.")
             var total = wf.obj("7").obj("inputs")?.get("steps")?.toString()?.toIntOrNull() ?: 1
             var step = 0
-            val deadline = System.currentTimeMillis() + 30 * 60_000
-            loop@ while (System.currentTimeMillis() < deadline) {
+            val deadline = nowMs() + 30 * 60_000
+            loop@ while (nowMs() < deadline) {
                 if (cancelled()) {
-                    try { call(base, "/interrupt", "{}".toRequestBody(JSON_MEDIA), 5) } catch (_: ApiError) {}
-                    return emptyList()
+                    try { call(base, "/interrupt", "{}") } catch (_: ApiError) {}
+                    return@coroutineScope emptyList()
                 }
-                val ev = if (ws != null) events.poll(1, TimeUnit.SECONDS) else { Thread.sleep(1000); null }
+                val ev = if (wsOpen) withTimeoutOrNull(1000) { events.receive() } else { delay(1000); null }
                 when (ev) {
                     is Ev.Bin -> if (ev.b.size > 8 && ev.b[3].toInt() == 1) onPreview(ev.b.copyOfRange(8, ev.b.size), maxOf(step, 1), total)
                     is Ev.Text -> {
@@ -279,17 +266,17 @@ object Comfy {
                         when (msg.str("type")) {
                             "progress" -> { step = d.num("value")?.toInt() ?: step; total = d.num("max")?.toInt() ?: total; onProgress(step, total) }
                             "execution_error" -> throw ApiError("ComfyUI: " + (d.str("exception_message") ?: "the job failed"))
-                            "execution_interrupted" -> return emptyList()
+                            "execution_interrupted" -> return@coroutineScope emptyList()
                             "execution_success" -> break@loop
                             "executing" -> if (d?.get("node") == null || d["node"] is kotlinx.serialization.json.JsonNull) break@loop
                         }
                         continue@loop
                     }
-                    is Ev.Closed -> ws = null
+                    is Ev.Closed -> wsOpen = false
                     null -> {}
                 }
-                if (ws == null || ev == null) {
-                    val h = json(base, "/history/$pid", timeout = 15).obj(pid)
+                if (!wsOpen || ev == null) {
+                    val h = json(base, "/history/$pid").obj(pid)
                     if (h != null && (h.obj("status")?.get("completed")?.toString() == "true" || h.obj("outputs")?.isNotEmpty() == true)) break
                 }
             }
@@ -298,15 +285,15 @@ object Comfy {
             h.obj("outputs")?.values?.forEach { node ->
                 node.arr("images")?.forEach { im ->
                     if ((im.str("type") ?: "output") == "output") {
-                        val q = "filename=" + URLEncoder.encode(im.str("filename"), "UTF-8") + "&subfolder=" +
-                            URLEncoder.encode(im.str("subfolder") ?: "", "UTF-8") + "&type=output"
-                        out += call(base, "/view?$q", timeout = 120)
+                        val q = "filename=" + (im.str("filename") ?: "").encodeURLParameter() + "&subfolder=" +
+                            (im.str("subfolder") ?: "").encodeURLParameter() + "&type=output"
+                        out += call(base, "/view?$q")
                     }
                 }
             }
             if (out.isEmpty()) throw ApiError("ComfyUI finished without returning an image.")
-            return out
-        } finally { ws?.close(1000, null) }
+            out
+        } finally { wsJob.cancel() }
     }
 }
 

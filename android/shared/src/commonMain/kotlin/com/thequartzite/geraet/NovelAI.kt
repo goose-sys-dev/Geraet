@@ -1,6 +1,11 @@
 package com.thequartzite.geraet
 
-import android.util.Base64
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.encodeURLParameter
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -12,11 +17,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MultipartBody
-import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.ByteArrayInputStream
-import java.util.zip.ZipInputStream
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -64,7 +64,7 @@ object NovelAI {
     // ---- account ------------------------------------------------------------
     data class Account(val tier: Int, val active: Boolean, val anlas: Int, val v5Percent: Double?, val v5Negative: Boolean)
 
-    fun account(token: String): Account {
+    suspend fun account(token: String): Account {
         val sub = Http.getJson("$imageBase/user/subscription", token)
         val steps = sub.obj("trainingStepsLeft")
         val anlas = (steps.num("fixedTrainingStepsLeft") ?: 0.0) + (steps.num("purchasedTrainingSteps") ?: 0.0)
@@ -78,7 +78,7 @@ object NovelAI {
         )
     }
 
-    fun textModels(token: String): List<String> {
+    suspend fun textModels(token: String): List<String> {
         val o = Http.getJson("$textBase/oa/v1/models", token)
         val ids = (o.arr("data") ?: JsonArray(emptyList())).mapNotNull { it.str("id") }
         return ids.ifEmpty { fallbackTextModels }
@@ -87,8 +87,8 @@ object NovelAI {
     // ---- tags ---------------------------------------------------------------
     data class Tag(val tag: String, val count: Int? = null, val confidence: Double? = null)
 
-    fun suggestTags(token: String, model: String, prompt: String): List<Tag> {
-        val q = "model=" + java.net.URLEncoder.encode(model, "UTF-8") + "&prompt=" + java.net.URLEncoder.encode(prompt, "UTF-8")
+    suspend fun suggestTags(token: String, model: String, prompt: String): List<Tag> {
+        val q = "model=" + model.encodeURLParameter() + "&prompt=" + prompt.encodeURLParameter()
         val o = Http.getJson("$imageBase/ai/generate-image/suggest-tags?$q", token)
         return (o.arr("tags") ?: JsonArray(emptyList())).mapNotNull {
             val t = it.str("tag") ?: return@mapNotNull null
@@ -203,8 +203,8 @@ object NovelAI {
             }
             if (base != null) {
                 put("image", base.pngBase64)
-                put("strength", Math.round(base.strength * 100) / 100.0)
-                put("noise", Math.round(base.noise * 100) / 100.0)
+                put("strength", round2(base.strength))
+                put("noise", round2(base.noise))
             }
         }
         return buildJsonObject {
@@ -215,122 +215,120 @@ object NovelAI {
     }
 
     /** Base images go inside the JSON; if NovelAI refuses that, switch to multipart for the session. */
-    @Volatile var multipartUploads = false
+    var multipartUploads = false
 
     private fun withParam(payload: JsonObject, key: String, value: JsonPrimitive): JsonObject {
         val params = payload["parameters"]!!.jsonObject
         return JsonObject(payload + ("parameters" to JsonObject(params + (key to value))))
     }
 
-    private fun openGeneration(url: String, token: String, payload: JsonObject, accept: String): okhttp3.Response {
+    private fun multipartBody(payload: JsonObject): MultiPartFormDataContent {
+        val params = payload["parameters"]!!.jsonObject
+        val img = B64.decode(params["image"]!!.jsonPrimitive.content)
+        val sent = withParam(payload, "image", JsonPrimitive("image"))
+        return MultiPartFormDataContent(formData {
+            append("image", img, Headers.build {
+                append(HttpHeaders.ContentType, "image/png"); append(HttpHeaders.ContentDisposition, "filename=\"blob\"")
+            })
+            append("request", sent.toString().encodeToByteArray(), Headers.build {
+                append(HttpHeaders.ContentType, "application/json"); append(HttpHeaders.ContentDisposition, "filename=\"blob\"")
+            })
+        })
+    }
+
+    /** Sends a generation request (JSON; multipart if NovelAI won't take the base image inline) and hands the
+     *  open response to [block]. */
+    private suspend fun <T> openGeneration(url: String, token: String, payload: JsonObject, accept: String,
+                                           block: suspend (io.ktor.client.statement.HttpResponse) -> T): T {
         val hasImage = payload["parameters"]?.jsonObject?.get("image") != null
-        fun multipart(): okhttp3.Response {
-            val params = payload["parameters"]!!.jsonObject
-            val imgB64 = params["image"]!!.jsonPrimitive.content
-            val sent = withParam(payload, "image", JsonPrimitive("image"))
-            val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-                .addFormDataPart("image", "blob", Base64.decode(imgB64, Base64.DEFAULT).toRequestBody("image/png".toMediaType()))
-                .addFormDataPart("request", "blob", sent.toString().toRequestBody(JSON_MEDIA))
-                .build()
-            return Http.execute(Http.request(url, token, accept).post(body).build())
-        }
-        if (hasImage && multipartUploads) return multipart()
+        if (hasImage && multipartUploads) return Http.stream(HttpMethod.Post, url, token, accept, multipartBody(payload), block = block)
         return try {
-            Http.execute(Http.request(url, token, accept).post(payload.toString().toRequestBody(JSON_MEDIA)).build())
+            Http.stream(HttpMethod.Post, url, token, accept, payload, block = block)
         } catch (e: ApiError) {
             val m = e.message ?: ""
             if (hasImage && (m.startsWith("HTTP 400") || m.startsWith("HTTP 413") || m.startsWith("HTTP 415"))) {
-                val r = multipart(); multipartUploads = true; r
+                multipartUploads = true
+                Http.stream(HttpMethod.Post, url, token, accept, multipartBody(payload), block = block)
             } else throw e
         }
     }
 
     fun extractImages(raw: ByteArray): List<ByteArray> {
         if (raw.size > 8 && raw[0] == 0x89.toByte() && raw[1] == 'P'.code.toByte()) return listOf(raw)
-        val out = mutableListOf<Pair<String, ByteArray>>()
-        ZipInputStream(ByteArrayInputStream(raw)).use { z ->
-            while (true) {
-                val e = z.nextEntry ?: break
-                val n = e.name.lowercase()
-                if (!e.isDirectory && (n.endsWith(".png") || n.endsWith(".webp") || n.endsWith(".jpg"))) out += e.name to z.readBytes()
-            }
-        }
-        if (out.isEmpty()) throw ApiError("NovelAI returned something that isn't an image: " + String(raw.take(200).toByteArray()))
+        val out = try { unzip(raw) } catch (e: Exception) { emptyList() }
+            .filter { (n, _) -> n.lowercase().let { it.endsWith(".png") || it.endsWith(".webp") || it.endsWith(".jpg") } }
+        if (out.isEmpty()) throw ApiError("NovelAI returned something that isn't an image: " + raw.take(200).toByteArray().decodeToString())
         return out.sortedBy { it.first }.map { it.second }
     }
 
     private val NO_STREAM = listOf("HTTP 400", "HTTP 404", "HTTP 405", "HTTP 415", "HTTP 501")
-    @Volatile var liveUnsupported = false
+    var liveUnsupported = false
 
     /**
      * Generates one image. With live=true streams step previews (onPreview(bytes, step, total)).
-     * Falls back to the normal endpoint if streaming isn't available. Returns the final image(s).
+     * Falls back to the normal endpoint if streaming isn't available. Returns the final image(s), null if cancelled.
      */
-    fun generate(token: String, payload: JsonObject, live: Boolean, cancelled: () -> Boolean,
-                 onPreview: (ByteArray, Int, Int) -> Unit): List<ByteArray>? {
+    suspend fun generate(token: String, payload: JsonObject, live: Boolean, cancelled: () -> Boolean,
+                         onPreview: (ByteArray, Int, Int) -> Unit): List<ByteArray>? {
         if (!live || liveUnsupported) {
-            openGeneration("$imageBase/ai/generate-image", token, payload, "application/x-zip-compressed, image/png, */*").use {
-                return extractImages(it.body!!.bytes())
+            return openGeneration("$imageBase/ai/generate-image", token, payload, "application/x-zip-compressed, image/png, */*") {
+                extractImages(it.readRawBytesCompat())
             }
         }
         val body = withParam(payload, "stream", JsonPrimitive("sse"))
         val steps = payload["parameters"]!!.jsonObject["steps"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 1
-        val resp = try {
-            openGeneration("$imageBase/ai/generate-image-stream", token, body, "text/event-stream")
+        return try {
+            openGeneration("$imageBase/ai/generate-image-stream", token, body, "text/event-stream") { r ->
+                if ("event-stream" !in r.ctype()) return@openGeneration extractImages(r.readRawBytesCompat())
+                val src = r.channel()
+                val finals = mutableListOf<ByteArray>()
+                while (true) {
+                    if (cancelled()) return@openGeneration null
+                    val line = src.line() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val ev = try { JSON.parseToJsonElement(line.substring(5).trim()) as? JsonObject } catch (_: Exception) { null } ?: continue
+                    if (ev["error"] != null || ev.str("event_type") == "error") {
+                        throw ApiError("NovelAI stopped the generation: " + (ev.str("error") ?: ev.str("message") ?: "unknown error"))
+                    }
+                    val data = ev.str("image") ?: continue
+                    val img = try { B64.decode(data) } catch (_: Exception) { continue }
+                    when (ev.str("event_type")) {
+                        "intermediate" -> onPreview(img, (ev.num("step_ix")?.toInt() ?: -1) + 1, ev.num("steps")?.toInt() ?: steps)
+                        "final" -> finals += img
+                    }
+                }
+                if (finals.isEmpty()) throw ApiError("The stream ended before the finished image arrived. Try again, or turn off Live preview.")
+                finals
+            }
         } catch (e: ApiError) {
             if (NO_STREAM.any { (e.message ?: "").startsWith(it) }) {
                 liveUnsupported = true
-                return generate(token, payload, false, cancelled, onPreview)
-            }
-            throw e
-        }
-        resp.use { r ->
-            val ctype = r.header("Content-Type") ?: ""
-            if ("event-stream" !in ctype) return extractImages(r.body!!.bytes())
-            val src = r.body!!.source()
-            val finals = mutableListOf<ByteArray>()
-            while (!src.exhausted()) {
-                if (cancelled()) return null
-                val line = src.readUtf8Line() ?: break
-                if (!line.startsWith("data:")) continue
-                val ev = try { JSON.parseToJsonElement(line.substring(5).trim()) as? JsonObject } catch (_: Exception) { null } ?: continue
-                if (ev["error"] != null || ev.str("event_type") == "error") {
-                    throw ApiError("NovelAI stopped the generation: " + (ev.str("error") ?: ev.str("message") ?: "unknown error"))
-                }
-                val data = ev.str("image") ?: continue
-                val img = try { Base64.decode(data, Base64.DEFAULT) } catch (_: Exception) { continue }
-                when (ev.str("event_type")) {
-                    "intermediate" -> onPreview(img, (ev.num("step_ix")?.toInt() ?: -1) + 1, ev.num("steps")?.toInt() ?: steps)
-                    "final" -> finals += img
-                }
-            }
-            if (finals.isEmpty()) throw ApiError("The stream ended before the finished image arrived. Try again, or turn off Live preview.")
-            return finals
+                generate(token, payload, false, cancelled, onPreview)
+            } else throw e
         }
     }
 
     // ---- text -----------------------------------------------------------------
     /** Streams an OpenAI-style completion. chat=true reads choices[0].delta.content. */
-    fun streamText(token: String, chat: Boolean, body: JsonObject, cancelled: () -> Boolean,
-                   onStatus: (String) -> Unit, onChunk: (String) -> Unit) {
+    suspend fun streamText(token: String, chat: Boolean, body: JsonObject, cancelled: () -> Boolean,
+                           onStatus: (String) -> Unit, onChunk: (String) -> Unit) {
         val url = if (chat) "$textBase/oa/v1/chat/completions" else "$textBase/oa/v1/completions"
-        Http.postJson(url, token, body, "text/event-stream").use { r ->
-            fun extract(o: JsonObject): String {
-                val choice = (o["choices"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return ""
-                return if (chat) ((choice["delta"] ?: choice["message"]) as? JsonObject).str("content") ?: ""
-                       else choice.str("text") ?: ""
-            }
-            val ctype = r.header("Content-Type") ?: ""
-            if ("event-stream" !in ctype) {
-                val o = JSON.parseToJsonElement(r.body!!.string()) as? JsonObject ?: return
+        fun extract(o: JsonObject): String {
+            val choice = (o["choices"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return ""
+            return if (chat) ((choice["delta"] ?: choice["message"]) as? JsonObject).str("content") ?: ""
+                   else choice.str("text") ?: ""
+        }
+        Http.stream(HttpMethod.Post, url, token, "text/event-stream", body) { r ->
+            if ("event-stream" !in r.ctype()) {
+                val o = JSON.parseToJsonElement(r.readRawBytesCompat().decodeToString()) as? JsonObject ?: return@stream
                 extract(o).takeIf { it.isNotEmpty() }?.let(onChunk)
-                return
+                return@stream
             }
-            val src = r.body!!.source()
+            val src = r.channel()
             var thinking = false
-            while (!src.exhausted()) {
-                if (cancelled()) return
-                val line = src.readUtf8Line() ?: break
+            while (true) {
+                if (cancelled()) return@stream
+                val line = src.line() ?: break
                 if (!line.startsWith("data:")) continue
                 val data = line.substring(5).trim()
                 if (data == "[DONE]") break

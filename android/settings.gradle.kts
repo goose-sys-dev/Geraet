@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Geraet"
-include(":app")
+include(":shared", ":app")
