@@ -3,6 +3,7 @@
 set -u
 APP="$1"; BID=com.thequartzite.geraet
 mkdir -p shots; : > shots/crash.txt
+{ ls -la "$APP"; echo; plutil -p "$APP/Info.plist"; echo; codesign -dv "$APP" 2>&1; } > shots/app.txt 2>&1
 DEV=$(xcrun simctl list devices available | grep -E "iPad (Pro|Air)" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
 echo "Device: $DEV"
 xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b
