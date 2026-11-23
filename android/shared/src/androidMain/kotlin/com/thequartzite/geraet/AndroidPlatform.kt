@@ -144,13 +144,10 @@ actual fun rememberImagePicker(multiple: Boolean, onPicked: (List<PickedFile>) -
         }
     }
     val req = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-    return if (multiple) {
-        val l = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { handle(it) }
-        { l.launch(req) }
-    } else {
-        val l = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> handle(listOfNotNull(u)) }
-        { l.launch(req) }
-    }
+    val many = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { handle(it) }
+    val one = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> handle(listOfNotNull(u)) }
+    val open: () -> Unit = { if (multiple) many.launch(req) else one.launch(req) }
+    return open
 }
 
 @Composable
