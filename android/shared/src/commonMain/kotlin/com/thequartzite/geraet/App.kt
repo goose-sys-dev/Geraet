@@ -103,7 +103,7 @@ private fun StatusStrip(app: AppState) {
             color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (p.retro) BlinkCursor()
         app.account?.let { a ->
-            Text("  " + (NovelAI.tiers[a.tier] ?: "?") + " · %,d Anlas".format(a.anlas),
+            Text("  " + (NovelAI.tiers[a.tier] ?: "?") + " · ${grouped(a.anlas)} Anlas",
                 style = MaterialTheme.typography.labelLarge.copy(fontSize = if (p.retro) 17.sp else 13.sp), color = p.dim, maxLines = 1)
         }
     }

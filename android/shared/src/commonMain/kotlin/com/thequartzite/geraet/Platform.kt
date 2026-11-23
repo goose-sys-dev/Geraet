@@ -42,6 +42,7 @@ interface Platform {
 }
 
 lateinit var platform: Platform
+val platformReady: Boolean get() = ::platform.isInitialized
 
 class PickedFile(val bytes: ByteArray, val name: String)
 

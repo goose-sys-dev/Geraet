@@ -122,9 +122,8 @@ class AndroidPlatform private constructor(val ctx: Context) : Platform {
     companion object {
         const val KDE_CONNECT = "org.kde.kdeconnect_tp"
         fun install(ctx: Context) {
-            if (!isInstalled()) platform = AndroidPlatform(ctx.applicationContext)
+            if (!platformReady) platform = AndroidPlatform(ctx.applicationContext)
         }
-        private fun isInstalled() = try { platform; true } catch (_: UninitializedPropertyAccessException) { false }
         val current: AndroidPlatform get() = platform as AndroidPlatform
     }
 }

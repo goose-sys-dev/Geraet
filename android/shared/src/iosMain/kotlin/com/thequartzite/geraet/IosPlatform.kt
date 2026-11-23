@@ -53,6 +53,7 @@ import platform.UIKit.UIDocumentPickerViewController
 import platform.UIKit.UIImage
 import platform.UIKit.UIImagePNGRepresentation
 import platform.UIKit.UIViewController
+import platform.UIKit.popoverPresentationController
 import platform.UniformTypeIdentifiers.UTTypePlainText
 import platform.UniformTypeIdentifiers.UTTypeText
 import platform.darwin.NSObject
@@ -168,8 +169,7 @@ class IosPlatform private constructor() : Platform {
 
     companion object {
         fun install() {
-            val ok = try { platform; true } catch (_: UninitializedPropertyAccessException) { false }
-            if (!ok) platform = IosPlatform()
+            if (!platformReady) platform = IosPlatform()
         }
     }
 }

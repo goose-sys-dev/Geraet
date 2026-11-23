@@ -37,9 +37,10 @@ jobs:
           cd ios && GERAET_VERSION=$ver GERAET_BUILD=${{ github.run_number }} xcodegen generate
       - name: Build for iPad simulator
         run: |
+          set -o pipefail
           xcodebuild -project ios/Geraet.xcodeproj -scheme Geraet -configuration Debug -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGNING_ALLOWED=NO build | tail -40
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E 'error:|warning: unable|BUILD|e: ' | tail -60
           test -d build/sim/Build/Products/Debug-iphonesimulator/Geraet.app
       - name: Run on iPad simulator
         run: bash .github/ios-smoke.sh build/sim/Build/Products/Debug-iphonesimulator/Geraet.app
@@ -57,8 +58,9 @@ jobs:
         run: test ! -s shots/crash.txt
       - name: Build unsigned .ipa
         run: |
+          set -o pipefail
           xcodebuild -project ios/Geraet.xcodeproj -scheme Geraet -configuration Release -sdk iphoneos \
-            -destination 'generic/platform=iOS' -derivedDataPath build/dev CODE_SIGNING_ALLOWED=NO build | tail -40
+            -destination 'generic/platform=iOS' -derivedDataPath build/dev CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E 'error:|warning: unable|BUILD|e: ' | tail -60
           mkdir -p dist/Payload
           cp -R build/dev/Build/Products/Release-iphoneos/Geraet.app dist/Payload/
           cd dist && zip -qry Geraet.ipa Payload && shasum -a 256 Geraet.ipa > Geraet.ipa.sha256 && ls -la
