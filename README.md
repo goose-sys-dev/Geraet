@@ -75,6 +75,21 @@ pip install -r requirements.txt
 
 On Android, use your PC's network address instead (for example `http://192.168.1.20:8188`; on Bazzite, `ip -4 addr` shows it). Both devices must be on the same network.
 
+## iPad
+
+Gerät runs on iPad (iPadOS 16 or newer) with everything the Android app has, in the two-pane layout. Apple only lets apps from outside the App Store run if they're signed, so it installs through [SideStore](https://sidestore.io), which signs it with your own Apple ID:
+
+1. Set up SideStore once by following its guide. This needs a computer for the first install only.
+2. Get `Geraet.ipa` from the [latest release](../../releases/latest) onto the iPad: download it in Safari (signed in to GitHub), or send it from the PC with KDE Connect or AirDrop.
+3. In SideStore, open **My Apps**, tap **+** and choose `Geraet.ipa`.
+4. Open Gerät and paste your NovelAI token in Settings.
+
+Apps signed with a free Apple ID stop opening after 7 days. Open SideStore and tap **Refresh All** before then (it can also refresh in the background). A free Apple ID allows 3 sideloaded apps at a time, SideStore included.
+
+Updates: Settings → Updates downloads the new `Geraet.ipa` and opens the share sheet; pick SideStore to install it over the old one. Your settings stay.
+
+Images are saved to Photos and to Files → On My iPad → Gerät → NovelAI. For the local engine, enter your PC's address (ComfyUI started with `--listen`) and allow local network access when asked.
+
 ## Android
 
 Gerät also runs on Android phones and tablets (Android 10 or newer) with the same features. Phones get one scrolling page per tab with the Generate button pinned at the bottom; tablets get the two-pane desktop layout.

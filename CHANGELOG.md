@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.0
+- **Gerät for iPad**: every feature of the Android app, with the two-pane tablet layout. Install `Geraet.ipa` with SideStore (see the README).
+- Images save to Photos and to Files → Gerät. Share and Send to PC use the iPad share sheet (KDE Connect, AirDrop and so on).
+- Android and iPad now share one codebase, so both get the same features from here on.
+
 ## 2.1.1
 - GOOSE.SYS pecks at a slice of bread while you wait for an image.
 - Timers: each image's time and the batch total, live while generating and kept in the image info.

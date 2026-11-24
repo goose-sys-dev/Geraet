@@ -56,10 +56,11 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "2.1.1"
+VERSION = "2.2.0"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
+    ("2.2.0", ["Gerät for iPad: the same app as on Android, installed with SideStore (Geraet.ipa on each release)"]),
     ("2.1.1", ["GOOSE.SYS pecks at bread while waiting for an image",
                "Timers for each image and the whole batch",
                "Send images to your phone or PC with KDE Connect",
