@@ -158,7 +158,8 @@ class ImagesState(private val app: AppState) {
 
     fun refsSupported() = if (refMode == "precise") Refs.supportsPrecise(model) else Refs.supportsVibe(model)
 
-    fun refItems(): List<Refs.Item> = if (local() || !refsSupported()) emptyList() else refs.onEach { it.applyMode(refMode) }.map { it.item() }
+    fun refItems(): List<Refs.Item> = if (local() || !refsSupported()) emptyList()
+        else refs.onEach { it.applyMode(refMode) }.mapNotNull { it.item(model) }
 
     fun estimate(): NovelAI.Estimate {
         val (w, h, st) = effective()
@@ -172,7 +173,7 @@ class ImagesState(private val app: AppState) {
     fun addRef(bytes: ByteArray, source: String) {
         if (refs.size >= Refs.MAX) return app.flash("Up to ${Refs.MAX} references here.")
         try { refs += RefItem(bytes, source).also { it.applyMode(refMode) } } catch (e: ApiError) { return app.error("Can't use that image", e.message ?: "") }
-        app.flash("Reference added." + if (refsSupported()) "" else " It's used with V4.5 models.")
+        app.flash("Reference added." + if (refsSupported()) "" else " It's used with V4.5 and V5 models.")
     }
 
     fun switchRefMode(m: String) { refMode = m; refs.forEach { it.applyMode(m) } }
@@ -587,15 +588,21 @@ private fun ImageControls(app: AppState, s: ImagesState) {
                     Dim("${r.prepared.w}×${r.prepared.h} · ${r.source}", Modifier.weight(1f))
                     GhostButton("×", { s.refs.remove(r) })
                 }
+                val v5 = Refs.isV5(s.model) && s.refMode == "precise"
                 if (s.refMode == "precise") Chooser("Type", Refs.TYPES, r.type, { r.type = it })
-                SliderRow(if (s.refMode == "precise") "Strength" else "Reference strength", r.strength, 0f..1f, { r.strength = it })
-                SliderRow(if (s.refMode == "precise") "Fidelity" else "Information extracted", r.second, 0f..1f, { r.second = it })
+                if (v5 && r.type in setOf("character", "character&style"))
+                    CheckRow("Prefer same outfit", r.prefer()) { r.preferOutfit = it }
+                SliderRow(if (s.refMode == "precise") "Strength" else "Reference strength", r.strength,
+                    if (v5) 0f..5f else 0f..1f, { r.strength = it })
+                if (!v5) SliderRow(if (s.refMode == "precise") "Fidelity" else "Information extracted", r.second, 0f..1f, { r.second = it })
             }
         }
         if (s.refs.size < Refs.MAX) GhostButton("+ Add reference…", { refPicker() })
         Dim(when {
-            !s.refsSupported() -> "⚠ Only works with " + (if (s.refMode == "precise") "V4.5" else "V4 and V4.5") + " models — NovelAI hasn't added it to this one yet."
-            s.refMode == "precise" -> "Copies a character, a style, or both. About ${Refs.PRECISE_COST} Anlas per image for each reference."
+            !s.refsSupported() -> "⚠ Only works with " + (if (s.refMode == "precise") "V4.5 and V5" else "V4 and V4.5") + " models — NovelAI hasn't added it to this one yet."
+            s.refMode == "precise" && Refs.isV5(s.model) -> "Copies a character, a style, an outfit, or any mix. Strength goes up to 5: raise it if a style isn't coming through. About ${Refs.PRECISE_COST} Anlas per image for each reference."
+            s.refMode == "precise" -> "Copies a character, a style, or both. About ${Refs.PRECISE_COST} Anlas per image for each reference." +
+                (if (s.refs.any { it.type == "costume" }) " Outfit references only work on V5, so they're left out here." else "")
             else -> "Borrows colours, mood and style. Each new image costs ${Refs.VIBE_COST} Anlas to encode once."
         })
     }

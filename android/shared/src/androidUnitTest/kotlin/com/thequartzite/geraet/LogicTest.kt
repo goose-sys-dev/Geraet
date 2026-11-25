@@ -68,4 +68,18 @@ class LogicTest {
         assertTrue(Refs.supportsPrecise("nai-diffusion-4-5-curated") && !Refs.supportsPrecise("nai-diffusion-4-full"))
         assertFalse(Refs.supportsVibe("nai-diffusion-5-full"))
     }
+
+    @Test fun v5PreciseReference() {
+        assertTrue(Refs.supportsPrecise("nai-diffusion-5-full") && Refs.supportsPrecise("nai-diffusion-5-curated"))
+        assertEquals(97, Refs.V5_BUCKETS.size)
+        assertEquals(832 to 1216, Refs.bucket(600, 900))
+        assertEquals(1024 to 1024, Refs.bucket(500, 500))
+        assertEquals("character_mainoutfit", Refs.caption("character", true, true))
+        assertEquals("character", Refs.caption("character", false, true))
+        assertEquals("character&style_anyoutfit", Refs.caption("character&style", false, true))
+        assertEquals("character&style", Refs.caption("character&style", true, true))
+        assertEquals("costume", Refs.caption("costume", false, true))
+        assertEquals(null, Refs.caption("costume", false, false))
+        assertEquals("character", Refs.caption("character", true, false))
+    }
 }

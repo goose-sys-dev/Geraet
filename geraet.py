@@ -56,10 +56,12 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "2.2.0"
+VERSION = "2.2.1"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
+    ("2.2.1", ["Precise Reference now works on V5 Curated and Full, with the new Outfit reference",
+               "V5: 'Prefer same outfit' for Character and Character & Style; Strength up to 5 (no Fidelity)"]),
     ("2.2.0", ["Gerät for iPad: the same app as on Android, installed with SideStore (Geraet.ipa on each release)"]),
     ("2.1.1", ["GOOSE.SYS pecks at bread while waiting for an image",
                "Timers for each image and the whole batch",
@@ -728,11 +730,29 @@ def build_image_payload(model, prompt, negative, width, height, steps, scale, cf
 
 
 # ----------------------------------------------------------------------------
-# NovelAI references: Vibe Transfer (V4/V4.5) and Precise Reference (V4.5)
+# NovelAI references: Vibe Transfer (V4/V4.5) and Precise Reference (V4.5 and V5)
 # ----------------------------------------------------------------------------
 
-REF_TYPES = [("Character", "character"), ("Style", "style"), ("Character & Style", "character&style")]
-PRECISE_CANVASES = [(1024, 1536), (1536, 1024), (1472, 1472)]
+REF_TYPES = [("Character", "character"), ("Style", "style"), ("Character & Style", "character&style"),
+             ("Outfit (V5)", "costume")]
+PRECISE_CANVASES = [(1024, 1536), (1536, 1024), (1472, 1472)]     # V4.5: letterboxed onto one of these
+# V5: the 97 aspect buckets NovelAI's encoder accepts (≈1 MP); the image is scaled to cover and centre-cropped.
+V5_REF_BUCKETS = [
+    (256, 4096), (256, 4032), (256, 3968), (256, 3904), (256, 3840), (256, 3776), (256, 3712), (256, 3648),
+    (256, 3584), (256, 3520), (256, 3456), (256, 3392), (256, 3328), (320, 3264), (320, 3200), (320, 3136),
+    (320, 3072), (320, 3008), (320, 2944), (320, 2880), (320, 2816), (320, 2752), (384, 2688), (384, 2624),
+    (384, 2560), (384, 2496), (384, 2432), (384, 2368), (448, 2304), (448, 2240), (448, 2176), (448, 2112),
+    (512, 2048), (512, 1984), (512, 1920), (512, 1856), (576, 1792), (576, 1728), (576, 1664), (640, 1600),
+    (640, 1536), (704, 1472), (704, 1408), (768, 1344), (768, 1280), (832, 1216), (896, 1152), (960, 1088),
+    (1024, 1024), (1088, 960), (1152, 896), (1216, 832), (1280, 768), (1344, 768), (1408, 704), (1472, 704),
+    (1536, 640), (1600, 640), (1664, 576), (1728, 576), (1792, 576), (1856, 512), (1920, 512), (1984, 512),
+    (2048, 512), (2112, 448), (2176, 448), (2240, 448), (2304, 448), (2368, 384), (2432, 384), (2496, 384),
+    (2560, 384), (2624, 384), (2688, 384), (2752, 320), (2816, 320), (2880, 320), (2944, 320), (3008, 320),
+    (3072, 320), (3136, 320), (3200, 320), (3264, 320), (3328, 256), (3392, 256), (3456, 256), (3520, 256),
+    (3584, 256), (3648, 256), (3712, 256), (3776, 256), (3840, 256), (3904, 256), (3968, 256), (4032, 256),
+    (4096, 256),
+]
+
 PRECISE_COST = 5        # NovelAI: Precise Reference adds 5 Anlas to each image (per reference)
 VIBE_ENCODE_COST = 2    # NovelAI: encoding a new vibe costs 2 Anlas (cached afterwards)
 MAX_REFS = {"precise": 4, "vibe": 4}
@@ -743,7 +763,24 @@ def supports_vibe(model: str) -> bool:
 
 
 def supports_precise(model: str) -> bool:
-    return model.startswith("nai-diffusion-4-5")
+    return model.startswith(("nai-diffusion-4-5", "nai-diffusion-5"))
+
+
+def is_v5(model: str) -> bool:
+    return (model or "").startswith("nai-diffusion-5")
+
+
+def precise_caption(kind: str, prefer_outfit: bool, v5: bool) -> str | None:
+    """What NovelAI expects in base_caption. V5 adds Outfit ("costume") and the 'Prefer same outfit'
+    switch: on for Character → character_mainoutfit; off for Character & Style → character&style_anyoutfit.
+    V4.5 has neither, so outfit references are left out there (None)."""
+    if not v5:
+        return None if kind == "costume" else kind
+    if kind == "character" and prefer_outfit:
+        return "character_mainoutfit"
+    if kind == "character&style" and not prefer_outfit:
+        return "character&style_anyoutfit"
+    return kind
 
 
 def vibe_cache_dir() -> Path:
@@ -785,13 +822,13 @@ def attach_references(payload: dict, refs: dict | None, token: str, progress=Non
     p = payload["parameters"]
     items = refs["items"]
     if refs.get("mode") == "precise":
+        # items are already resolved for the model: image (canvas or bucket), caption, strength, secondary
         p["director_reference_images"] = [it["image"] for it in items]
         p["director_reference_descriptions"] = [
-            {"caption": {"base_caption": it.get("type", "character&style"), "char_captions": []},
-             "legacy_uc": False} for it in items]
+            {"caption": {"base_caption": it["caption"], "char_captions": []}, "legacy_uc": False} for it in items]
         p["director_reference_information_extracted"] = [1.0 for _ in items]
         p["director_reference_strength_values"] = [round(float(it.get("strength", 1.0)), 2) for it in items]
-        p["director_reference_secondary_strength_values"] = [round(1.0 - float(it.get("fidelity", 1.0)), 2)
+        p["director_reference_secondary_strength_values"] = [round(float(it.get("secondary", 0.0)), 2)
                                                              for it in items]
     else:
         enc = []
@@ -2511,8 +2548,9 @@ def _png_b64(img: QImage) -> str:
 
 
 def prepare_reference(data: bytes) -> dict:
-    """The two forms NovelAI wants: Precise Reference letterboxed onto one of its canvases
-    (black bars, nothing squashed); Vibe Transfer as an RGB PNG no bigger than 1536 px."""
+    """The forms NovelAI wants: V4.5 Precise Reference letterboxed onto one of its canvases (black bars,
+    nothing squashed); V5 Precise Reference scaled to cover its nearest aspect bucket and centre-cropped;
+    Vibe Transfer as an RGB PNG no bigger than 1536 px."""
     img = QImage()
     if not img.loadFromData(data):
         raise ApiError("That file couldn't be read as an image.")
@@ -2526,7 +2564,11 @@ def prepare_reference(data: bytes) -> dict:
     p.drawImage((cw - scaled.width()) // 2, (ch - scaled.height()) // 2, scaled)
     p.end()
     vibe = img if max(w, h) <= 1536 else img.scaled(1536, 1536, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-    return {"precise": _png_b64(canvas), "vibe": _png_b64(vibe), "w": w, "h": h}
+    target = math.log(w / h)
+    bw, bh = min(V5_REF_BUCKETS, key=lambda b: abs(target - math.log(b[0] / b[1])))
+    cover = img.scaled(bw, bh, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+    bucket = cover.copy((cover.width() - bw) // 2, (cover.height() - bh) // 2, bw, bh)
+    return {"precise": _png_b64(canvas), "v5": _png_b64(bucket), "vibe": _png_b64(vibe), "w": w, "h": h}
 
 
 class RefRow(QFrame):
@@ -2553,7 +2595,15 @@ class RefRow(QFrame):
         for name, key in REF_TYPES:
             self.kind.addItem(name, key)
         self.kind.setCurrentIndex(2)
-        self.kind.setToolTip("Character copies who it is; Style copies how it's drawn; or both.")
+        self.kind.setToolTip("Character copies who it is; Style copies how it's drawn; Outfit (V5) copies "
+                             "the clothes. Combine several references to mix them.")
+        self.kind.currentIndexChanged.connect(lambda *_: (self._sync(), on_change()))
+        self.prefer = QCheckBox("Prefer same outfit")
+        self.prefer.setToolTip("V5: keep the reference character's outfit. On by default for Character & Style.")
+        self.prefer.toggled.connect(lambda *_: on_change())
+        self._prefer_touched = False
+        self.prefer.clicked.connect(lambda *_: setattr(self, "_prefer_touched", True))
+        self.v5 = False
         self.strength = QDoubleSpinBox()
         self.second = QDoubleSpinBox()
         for sb in (self.strength, self.second):
@@ -2563,6 +2613,8 @@ class RefRow(QFrame):
             sb.valueChanged.connect(on_change)
         self.kind_label, self.strength_label, self.second_label = QLabel("Type"), QLabel(), QLabel()
         form.addRow(self.kind_label, self.kind)
+        form.addRow("", self.prefer)
+        self._form = form
         form.addRow(self.strength_label, self.strength)
         form.addRow(self.second_label, self.second)
         lay.addLayout(form, 1)
@@ -2590,11 +2642,39 @@ class RefRow(QFrame):
                                "mostly composition and colour. Changing it re-encodes the vibe (2 Anlas).")
         self.strength.setValue(1.0 if precise else 0.6)
         self.second.setValue(1.0)
+        self._sync()
 
-    def payload_item(self) -> dict:
+    def set_v5(self, v5: bool):
+        """V5: Strength goes to 5, Fidelity is gone, Outfit and 'Prefer same outfit' appear."""
+        if v5 == self.v5 and hasattr(self, "_synced"):
+            return
+        self.v5 = v5
+        self._sync()
+
+    def _sync(self):
+        self._synced = True
+        precise = self.mode == "precise"
+        self.strength.setRange(0.0, 5.0 if (precise and self.v5) else 1.0)
+        kind = self.kind.currentData()
+        show_prefer = precise and self.v5 and kind in ("character", "character&style")
+        self._form.setRowVisible(self.prefer, show_prefer)
+        if show_prefer and not self._prefer_touched:
+            self.prefer.blockSignals(True)
+            self.prefer.setChecked(kind == "character&style")
+            self.prefer.blockSignals(False)
+        show_second = not (precise and self.v5)
+        self._form.setRowVisible(self.second, show_second)
+
+    def payload_item(self, model: str = "") -> dict | None:
+        """The reference as NovelAI wants it for this model (None if the model can't use it)."""
         if self.mode == "precise":
-            return {"image": self.prepared["precise"], "type": self.kind.currentData(),
-                    "strength": self.strength.value(), "fidelity": self.second.value()}
+            v5 = is_v5(model)
+            cap = precise_caption(self.kind.currentData(), self.prefer.isChecked(), v5)
+            if cap is None:
+                return None
+            return {"image": self.prepared["v5" if v5 else "precise"], "caption": cap,
+                    "strength": self.strength.value() if v5 else min(1.0, self.strength.value()),
+                    "secondary": 0.0 if v5 else 1.0 - self.second.value()}
         return {"image": self.prepared["vibe"], "strength": self.strength.value(), "info": self.second.value()}
 
 
@@ -3157,7 +3237,7 @@ class ImageTab(QWidget):
 
         # references (NovelAI): Precise Reference or Vibe Transfer
         self.refs: list[RefRow] = []
-        self.refs_box = QGroupBox("References (V4.5)")
+        self.refs_box = QGroupBox("References (V4.5 / V5)")
         rb = QVBoxLayout(self.refs_box)
         self.ref_mode = QComboBox()
         self.ref_mode.addItem("Precise Reference — keep a character or style", "precise")
@@ -3667,7 +3747,7 @@ class ImageTab(QWidget):
         self.ref_list.addWidget(row)
         self.refresh_refs()
         self.win.flash("Reference added." + ("" if self.refs_supported() else
-                                            " It'll be used when you pick a V4.5 model."))
+                                            " It'll be used when you pick a V4.5 or V5 model."))
 
     def remove_reference(self, row):
         self.refs.remove(row)
@@ -3681,17 +3761,23 @@ class ImageTab(QWidget):
 
     def refresh_refs(self, *_):
         mode = self.ref_mode.currentData()
+        m = self.model.currentData() or ""
         for r in self.refs:
             r.set_mode(mode)
-        m = self.model.currentData() or ""
+            r.set_v5(is_v5(m))
         if not self.refs_supported():
-            where = "V4.5 models" if mode == "precise" else "V4 and V4.5 models"
+            where = "V4.5 and V5 models" if mode == "precise" else "V4 and V4.5 models"
             note = (f"⚠ Only works with {where} — NovelAI hasn't added it to "
-                    f"{'V5' if m.startswith('nai-diffusion-5') else 'this model'} yet. "
+                    f"{'V5' if is_v5(m) else 'this model'} yet. "
                     + ("These references are ignored until you switch." if self.refs else ""))
+        elif mode == "precise" and is_v5(m):
+            note = (f"Copies a character, a style, an outfit, or any mix. Strength goes up to 5: raise it if a "
+                    f"style isn't coming through. About {PRECISE_COST} Anlas per image for each reference.")
         elif mode == "precise":
+            outfit = any(r.kind.currentData() == "costume" for r in self.refs)
             note = (f"Copies a character, a style, or both. Adds about {PRECISE_COST} Anlas per image for each "
-                    "reference. Several character references blend into one person.")
+                    "reference. Several character references blend into one person."
+                    + (" Outfit references only work on V5, so they're left out here." if outfit else ""))
         else:
             note = (f"Borrows colours, mood and style. Each new image costs {VIBE_ENCODE_COST} Anlas to encode "
                     "once; after that it's free.")
@@ -3702,7 +3788,9 @@ class ImageTab(QWidget):
     def refs_payload(self) -> dict | None:
         if not self.refs or not self.refs_supported():
             return None
-        return {"mode": self.ref_mode.currentData(), "items": [r.payload_item() for r in self.refs]}
+        model = self.model.currentData() or ""
+        items = [it for it in (r.payload_item(model) for r in self.refs) if it]
+        return {"mode": self.ref_mode.currentData(), "items": items} if items else None
 
     def refs_summary(self) -> dict | None:
         refs = self.refs_payload()

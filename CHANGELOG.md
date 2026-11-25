@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.1
+- Precise Reference now works on **V5** Curated and Full (desktop, Android and iPad).
+- New **Outfit** reference type (V5), and a **Prefer same outfit** switch for Character and Character & Style.
+- On V5, Strength goes up to 5 and there's no Fidelity slider, matching NovelAI.
+
 ## 2.2.0
 - **Gerät for iPad**: every feature of the Android app, with the two-pane tablet layout. Install `Geraet.ipa` with SideStore (see the README).
 - Images save to Photos and to Files → Gerät. Share and Send to PC use the iPad share sheet (KDE Connect, AirDrop and so on).

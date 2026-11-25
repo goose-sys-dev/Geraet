@@ -35,23 +35,59 @@ import kotlinx.serialization.json.putJsonObject
 // ---------------------------------------------------------------------------- NovelAI references
 
 object Refs {
-    val TYPES = listOf("Character" to "character", "Style" to "style", "Character & Style" to "character&style")
+    val TYPES = listOf("Character" to "character", "Style" to "style", "Character & Style" to "character&style",
+        "Outfit (V5)" to "costume")
+    /** V4.5: letterboxed onto one of these. */
     private val CANVASES = listOf(1024 to 1536, 1536 to 1024, 1472 to 1472)
+    /** V5: the 97 aspect buckets NovelAI's encoder accepts (≈1 MP); scaled to cover, centre-cropped. */
+    val V5_BUCKETS = listOf(
+        256 to 4096, 256 to 4032, 256 to 3968, 256 to 3904, 256 to 3840, 256 to 3776, 256 to 3712, 256 to 3648,
+        256 to 3584, 256 to 3520, 256 to 3456, 256 to 3392, 256 to 3328, 320 to 3264, 320 to 3200, 320 to 3136,
+        320 to 3072, 320 to 3008, 320 to 2944, 320 to 2880, 320 to 2816, 320 to 2752, 384 to 2688, 384 to 2624,
+        384 to 2560, 384 to 2496, 384 to 2432, 384 to 2368, 448 to 2304, 448 to 2240, 448 to 2176, 448 to 2112,
+        512 to 2048, 512 to 1984, 512 to 1920, 512 to 1856, 576 to 1792, 576 to 1728, 576 to 1664, 640 to 1600,
+        640 to 1536, 704 to 1472, 704 to 1408, 768 to 1344, 768 to 1280, 832 to 1216, 896 to 1152, 960 to 1088,
+        1024 to 1024, 1088 to 960, 1152 to 896, 1216 to 832, 1280 to 768, 1344 to 768, 1408 to 704, 1472 to 704,
+        1536 to 640, 1600 to 640, 1664 to 576, 1728 to 576, 1792 to 576, 1856 to 512, 1920 to 512, 1984 to 512,
+        2048 to 512, 2112 to 448, 2176 to 448, 2240 to 448, 2304 to 448, 2368 to 384, 2432 to 384, 2496 to 384,
+        2560 to 384, 2624 to 384, 2688 to 384, 2752 to 320, 2816 to 320, 2880 to 320, 2944 to 320, 3008 to 320,
+        3072 to 320, 3136 to 320, 3200 to 320, 3264 to 320, 3328 to 256, 3392 to 256, 3456 to 256, 3520 to 256,
+        3584 to 256, 3648 to 256, 3712 to 256, 3776 to 256, 3840 to 256, 3904 to 256, 3968 to 256, 4032 to 256,
+        4096 to 256,
+    )
+
     const val PRECISE_COST = 5
     const val VIBE_COST = 2
     const val MAX = 4
     var cacheDir: String? = null
 
     fun supportsVibe(m: String) = m.startsWith("nai-diffusion-4")
-    fun supportsPrecise(m: String) = m.startsWith("nai-diffusion-4-5")
+    fun supportsPrecise(m: String) = m.startsWith("nai-diffusion-4-5") || m.startsWith("nai-diffusion-5")
+    fun isV5(m: String) = m.startsWith("nai-diffusion-5")
 
-    data class Prepared(val precise: String, val vibe: String, val w: Int, val h: Int)
+    /** base_caption NovelAI expects. V5 adds Outfit ("costume") and "Prefer same outfit": on for Character →
+     *  character_mainoutfit; off for Character & Style → character&style_anyoutfit. V4.5 has no outfits (null). */
+    fun caption(kind: String, preferOutfit: Boolean, v5: Boolean): String? = when {
+        !v5 -> if (kind == "costume") null else kind
+        kind == "character" && preferOutfit -> "character_mainoutfit"
+        kind == "character&style" && !preferOutfit -> "character&style_anyoutfit"
+        else -> kind
+    }
 
-    /** Precise Reference letterboxed onto one of NovelAI's canvases; Vibe Transfer at most 1536 px. */
+    fun bucket(w: Int, h: Int): Pair<Int, Int> {
+        val t = kotlin.math.ln(w.toDouble() / h)
+        return V5_BUCKETS.minBy { kotlin.math.abs(t - kotlin.math.ln(it.first.toDouble() / it.second)) }
+    }
+
+    data class Prepared(val precise: String, val v5: String, val vibe: String, val w: Int, val h: Int)
+
+    /** V4.5 letterboxed onto a canvas; V5 cover-cropped to its bucket; Vibe Transfer at most 1536 px. */
     fun prepare(bytes: ByteArray): Prepared {
         val (w, h) = Img.size(bytes) ?: throw ApiError("That file couldn't be read as an image.")
         val (cw, ch) = CANVASES.minBy { kotlin.math.abs(it.first.toDouble() / it.second - w.toDouble() / h) }
-        return Prepared(B64.encode(Img.letterboxPng(bytes, cw, ch)), B64.encode(Img.fitPng(bytes, 1536)), w, h)
+        val (bw, bh) = bucket(w, h)
+        return Prepared(B64.encode(Img.letterboxPng(bytes, cw, ch)), B64.encode(Img.coverPng(bytes, bw, bh)),
+            B64.encode(Img.fitPng(bytes, 1536)), w, h)
     }
 
     private fun key(b64: String, info: Double, model: String): String =
@@ -70,6 +106,7 @@ object Refs {
         return enc
     }
 
+    /** Precise: caption + secondary strength (1 − fidelity on V4.5, 0 on V5). Vibe: second = information extracted. */
     data class Item(val image: String, val type: String, val strength: Double, val second: Double)
 
     /** Returns the payload with reference fields added. Encodes vibes (network), so call off the main thread. */
@@ -88,7 +125,7 @@ object Refs {
             }
             p["director_reference_information_extracted"] = JsonArray(items.map { JsonPrimitive(1.0) })
             p["director_reference_strength_values"] = JsonArray(items.map { r2(it.strength) })
-            p["director_reference_secondary_strength_values"] = JsonArray(items.map { r2(1.0 - it.second) })
+            p["director_reference_secondary_strength_values"] = JsonArray(items.map { r2(it.second) })
         } else {
             val enc = items.mapIndexed { n, it ->
                 if (!isCached(it.image, it.second, model)) progress("Encoding vibe ${n + 1} of ${items.size} (2 Anlas, once)…")
@@ -339,12 +376,22 @@ class RefItem(val bytes: ByteArray, val source: String) {
     var type by mutableStateOf("character&style")
     var strength by mutableStateOf(1f)
     var second by mutableStateOf(1f)
+    /** V5 "Prefer same outfit"; null = default (on for Character & Style, off for Character). */
+    var preferOutfit by mutableStateOf<Boolean?>(null)
     var mode = ""
     fun applyMode(m: String) {
         if (m == mode) return
         mode = m; strength = if (m == "precise") 1f else 0.6f; second = 1f
     }
-    fun item() = Refs.Item(if (mode == "precise") prepared.precise else prepared.vibe, type, strength.toDouble(), second.toDouble())
+    fun prefer(): Boolean = preferOutfit ?: (type == "character&style")
+    /** The reference for this model, or null if the model can't use it (Outfit on V4.5). */
+    fun item(model: String): Refs.Item? {
+        if (mode != "precise") return Refs.Item(prepared.vibe, type, strength.toDouble(), second.toDouble())
+        val v5 = Refs.isV5(model)
+        val cap = Refs.caption(type, prefer(), v5) ?: return null
+        return Refs.Item(if (v5) prepared.v5 else prepared.precise, cap,
+            if (v5) strength.toDouble() else minOf(1f, strength).toDouble(), if (v5) 0.0 else 1.0 - second)
+    }
 }
 
 class LoraItem(name: String, strength: Float = 0.8f) {
