@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["android/**", ".github/workflows/android-smoke.yml"]
+    paths: ["android/**", ".github/workflows/android-smoke.yml", ".github/smoke.sh"]
 
 permissions:
   contents: write
