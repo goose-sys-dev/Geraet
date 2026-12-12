@@ -8,6 +8,10 @@ DEV=$(xcrun simctl list devices available | grep -E "iPad (Pro|Air)" | head -1 |
 echo "Device: $DEV"
 xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b
 xcrun simctl install "$DEV" "$APP"
+DATA=$(xcrun simctl get_app_container "$DEV" $BID data)
+mkdir -p "$DATA/Documents/NovelAI/3D/20251212-120000_Test_arm"
+cp .github/testdata/arm.glb "$DATA/Documents/NovelAI/3D/20251212-120000_Test_arm/model.glb"
+cp .github/testdata/info.json "$DATA/Documents/NovelAI/3D/20251212-120000_Test_arm/info.json"
 xcrun simctl status_bar "$DEV" override --time 9:41 2>/dev/null || true
 run() {  # name, args...
   local name=$1; shift
@@ -23,8 +27,9 @@ run() {  # name, args...
 # First launch with the console attached: an uncaught Kotlin exception is printed here.
 ( xcrun simctl launch --console-pty "$DEV" $BID -screen IMAGES -noboot true -theme green > shots/console.txt 2>&1 & ); sleep 15
 xcrun simctl terminate "$DEV" $BID 2>/dev/null; sleep 1
-for s in IMAGES STORY CHAT STITCH SETTINGS; do run "ipad-$s" -screen $s -noboot true -theme green; done
+for s in IMAGES STORY CHAT STITCH THREE_D SETTINGS; do run "ipad-$s" -screen $s -noboot true -theme green; done
 for t in aero metro soviet vapor modern; do run "ipad-theme-$t" -screen IMAGES -noboot true -theme $t; done
+run "ipad-3d-aero" -screen THREE_D -noboot true -theme aero
 run "ipad-boot" -theme green
 ls -la ~/Library/Logs/DiagnosticReports/ > shots/reports.txt 2>&1
 for f in $(ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -3); do echo "== $f"; head -120 ~/Library/Logs/DiagnosticReports/$f; done > shots/reports-head.txt 2>&1

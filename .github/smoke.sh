@@ -5,10 +5,16 @@ PKG=com.thequartzite.geraet
 mkdir -p shots
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 adb logcat -c
+# a rigged test model in the 3D library (debug build, so run-as can write the app's files)
+adb push .github/testdata/arm.glb /data/local/tmp/arm.glb >/dev/null; adb push .github/testdata/info.json /data/local/tmp/info.json >/dev/null
+adb shell am start -W -n $PKG/.MainActivity --ez noboot true >/dev/null; sleep 3; adb shell am force-stop $PKG
+adb shell run-as $PKG mkdir -p files/3D/20251212-120000_Test_arm
+adb shell run-as $PKG cp /data/local/tmp/arm.glb files/3D/20251212-120000_Test_arm/model.glb
+adb shell run-as $PKG cp /data/local/tmp/info.json files/3D/20251212-120000_Test_arm/info.json
 shot() { adb exec-out screencap -p > "shots/$1.png"; }
 run() {  # size label
   adb shell wm size "$1"; adb shell wm density "$3"; sleep 2
-  for s in IMAGES STORY CHAT STITCH SETTINGS; do
+  for s in IMAGES STORY CHAT STITCH THREE_D SETTINGS; do
     adb shell am force-stop $PKG
     adb shell am start -W -n $PKG/.MainActivity --es screen $s --ez noboot true >/dev/null
     sleep 5; shot "$2-$s"
@@ -18,7 +24,7 @@ run() {  # size label
 }
 run 1080x2400 phone 420
 for t in aero metro soviet vapor; do
-  for s in IMAGES SETTINGS; do
+  for s in IMAGES THREE_D SETTINGS; do
     adb shell am force-stop $PKG
     adb shell am start -W -n $PKG/.MainActivity --es screen $s --ez noboot true --es theme $t >/dev/null
     sleep 4; shot "theme-$t-$s"
