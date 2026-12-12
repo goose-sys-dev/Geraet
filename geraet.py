@@ -36,7 +36,12 @@ from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QIcon,
                            QPixmap, QRegularExpressionValidator, QShortcut,
                            QTextCharFormat, QTextCursor, QLinearGradient, QTransform,
                            QBrush, QRadialGradient, QImage,
-                           QGuiApplication)
+                           QGuiApplication, QMatrix4x4, QQuaternion, QSurfaceFormat,
+                           QVector3D, QVector4D)
+from PySide6.QtOpenGL import (QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram,
+                              QOpenGLTexture, QOpenGLVertexArrayObject)
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
+from shiboken6 import VoidPtr
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QProxyStyle, QStyle,
                                QStyledItemDelegate, QSlider, QMenu, QColorDialog, QProgressDialog,
                                QGraphicsPixmapItem, QGraphicsScene, QGraphicsView,
@@ -1262,6 +1267,370 @@ def civitai_download(item: dict, folder: str, token: str = "", progress=None, ca
         raise
     os.replace(tmp, dest)
     return dest
+
+
+# ----------------------------------------------------------------------------
+# Meshy: AI 3D models (image/text → 3D, retexture, remesh, rigging, animation)
+# ----------------------------------------------------------------------------
+
+MESHY_BASE = os.environ.get("MESHY_BASE", "https://api.meshy.ai").rstrip("/")
+
+# kind → (create path, task path prefix used for GET/stream/DELETE)
+MESHY_KINDS = {
+    "image": ("/openapi/v1/image-to-3d", "/openapi/v1/image-to-3d"),
+    "multi": ("/openapi/v1/multi-image-to-3d", "/openapi/v1/multi-image-to-3d"),
+    "text": ("/openapi/v2/text-to-3d", "/openapi/v2/tasks"),
+    "retexture": ("/openapi/v1/retexture", "/openapi/v1/retexture"),
+    "remesh": ("/openapi/v1/remesh", "/openapi/v1/remesh"),
+    "rig": ("/openapi/v1/rigging", "/openapi/v1/rigging"),
+    "animate": ("/openapi/v1/animations", "/openapi/v1/animations"),
+    "motion": ("/openapi/v1/text-to-motion", "/openapi/v1/text-to-motion"),
+}
+MESHY_KIND_NAMES = {"image": "Image to 3D", "multi": "Multi-image to 3D", "text": "Text to 3D",
+                    "retexture": "Retexture", "remesh": "Remesh", "rig": "Rig", "animate": "Animation",
+                    "motion": "Text to motion"}
+MESHY_MODELS_IMAGE = ["latest", "meshy-7.1", "meshy-6", "meshy-6-lite", "meshy-t2.5", "meshy-t2"]
+MESHY_MODELS_TEXT = ["latest", "meshy-7.5", "meshy-7.1", "meshy-6", "meshy-6-lite", "meshy-t3-preview",
+                     "meshy-t2.5", "meshy-t2"]
+MESHY_TEXTURE_MODELS = ["meshy-7", "meshy-n1", "meshy-6-lite"]
+MESHY_RETEXTURE_MODELS = ["latest", "meshy-7", "meshy-n1", "meshy-6", "meshy-6-lite"]
+MESHY_FORMATS = ["glb", "fbx", "obj", "usdz", "stl", "3mf"]
+MESHY_REMESH_FORMATS = ["glb", "fbx", "obj", "usdz", "blend", "stl", "3mf"]
+MESHY_SKELETONS = [("Meshy", "meshyrig"), ("Mixamo", "mixamo"), ("UE5 Mannequin", "ue5_mannequin"),
+                   ("Unity Humanoid", "unity_humanoid")]
+
+
+def meshy_error(status: int, body: bytes) -> str:
+    msg = ""
+    try:
+        obj = json.loads(body.decode("utf-8", "replace"))
+        if isinstance(obj, dict):
+            msg = str(obj.get("message") or obj.get("error") or "")
+    except ValueError:
+        msg = body.decode("utf-8", "replace")[:300].strip()
+    hints = {
+        401: "Meshy rejected the API key. Check it in Settings → Meshy (meshy.ai → API, needs Pro or higher).",
+        402: "Meshy says you're out of credits, or this needs a paid plan.",
+        403: "Meshy refused this request for your plan.",
+        404: "Meshy couldn't find that task — its files may have expired (Meshy keeps them 3 days).",
+        429: "Meshy is rate-limiting you. Wait a moment and try again.",
+    }
+    parts = [f"Meshy: HTTP {status}"]
+    if msg:
+        parts.append(msg)
+    if hints.get(status):
+        parts.append(hints[status])
+    return " — ".join(parts)
+
+
+def meshy_request(method: str, path: str, key: str, body=None, timeout=60, raw=False):
+    if not key:
+        raise ApiError("Add your Meshy API key in Settings → Meshy first (meshy.ai → API; needs Pro or higher).")
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json", "Authorization": f"Bearer {key}"}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    url = MESHY_BASE + path
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        ctx = ssl_context() if url.startswith("https") else None
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+            got = r.read()
+    except urllib.error.HTTPError as e:
+        err = ApiError(meshy_error(e.code, e.read() or b""))
+        err.status = e.code
+        err.retry_after = e.headers.get("Retry-After") if e.headers else None
+        raise err from None
+    except (urllib.error.URLError, OSError) as e:
+        raise ApiError(f"Couldn't reach Meshy: {getattr(e, 'reason', e)}") from None
+    if raw:
+        return got
+    if not got.strip():
+        return {}
+    try:
+        return json.loads(got.decode("utf-8"))
+    except ValueError:
+        raise ApiError("Meshy returned an unexpected (non-JSON) response.") from None
+
+
+def meshy_balance(key: str) -> dict:
+    return meshy_request("GET", "/openapi/v1/balance", key)
+
+
+def meshy_create(kind: str, body: dict, key: str) -> str:
+    res = meshy_request("POST", MESHY_KINDS[kind][0], key, body, timeout=120)
+    tid = res.get("result") if isinstance(res, dict) else None
+    if not tid:
+        raise ApiError("Meshy didn't return a task id.")
+    return str(tid)
+
+
+def meshy_get(kind: str, task_id: str, key: str) -> dict:
+    return meshy_request("GET", f"{MESHY_KINDS[kind][1]}/{task_id}", key)
+
+
+def meshy_delete(kind: str, task_id: str, key: str):
+    meshy_request("DELETE", f"{MESHY_KINDS[kind][1]}/{task_id}", key)
+
+
+def meshy_list(kind: str, key: str, page=1, size=20) -> list[dict]:
+    q = {"page_num": page, "page_size": size, "sort_by": "-created_at"}
+    if kind == "text":
+        q["type"] = "text-to-3d"
+    res = meshy_request("GET", f"{MESHY_KINDS[kind][1]}?{urllib.parse.urlencode(q)}", key)
+    return _meshy_items(res)
+
+
+def _meshy_items(res) -> list[dict]:
+    if isinstance(res, list):
+        return res
+    if isinstance(res, dict):
+        for k in ("result", "data", "items", "tasks"):
+            if isinstance(res.get(k), list):
+                return res[k]
+    return []
+
+
+def meshy_animation_library(key: str, search="", category="") -> list[dict]:
+    q = {k: v for k, v in (("search", search), ("category", category)) if v}
+    path = "/openapi/v1/animations/library" + ("?" + urllib.parse.urlencode(q) if q else "")
+    return _meshy_items(meshy_request("GET", path, key))
+
+
+MESHY_DONE = ("SUCCEEDED", "FAILED", "CANCELED", "EXPIRED")
+MESHY_POLL = float(os.environ.get("MESHY_POLL", "3"))
+
+
+def meshy_wait(kind: str, task_id: str, key: str, on_update=None, cancelled=lambda: False,
+               interval=None, timeout=60 * 60) -> dict:
+    """Polls a task until it finishes, honouring Retry-After. on_update(task) on every change."""
+    start, last = time.monotonic(), None
+    interval = interval or MESHY_POLL
+    while True:
+        if cancelled():
+            raise ApiError("Stopped watching the task (it keeps running on Meshy).")
+        try:
+            task = meshy_get(kind, task_id, key)
+        except ApiError as e:
+            if getattr(e, "status", 0) == 429:
+                try:
+                    wait = float(getattr(e, "retry_after", None) or 10)
+                except ValueError:
+                    wait = 10.0
+                _sleep_unless(wait, cancelled)
+                continue
+            raise
+        sig = (task.get("status"), task.get("progress"))
+        if on_update and sig != last:
+            on_update(task)
+        last = sig
+        if task.get("status") in MESHY_DONE:
+            return task
+        if time.monotonic() - start > timeout:
+            raise ApiError("Meshy is taking over an hour; check meshy.ai later.")
+        _sleep_unless(interval, cancelled)
+
+
+def _sleep_unless(seconds: float, cancelled):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not cancelled():
+        time.sleep(0.1)
+
+
+def meshy_task_error(task: dict) -> str:
+    err = task.get("task_error") or {}
+    msg = err.get("message") if isinstance(err, dict) else str(err)
+    return msg or f"Meshy task {task.get('status', 'failed').lower()}."
+
+
+def meshy_task_files(kind: str, task: dict) -> dict:
+    """name → URL of everything worth downloading from a finished task."""
+    files = {}
+    res = task.get("result") if isinstance(task.get("result"), dict) else {}
+    if kind == "rig":
+        if res.get("rigged_character_glb_url"):
+            files["model.glb"] = res["rigged_character_glb_url"]
+        if res.get("rigged_character_fbx_url"):
+            files["model.fbx"] = res["rigged_character_fbx_url"]
+        ba = res.get("basic_animations") if isinstance(res.get("basic_animations"), dict) else {}
+        for k, v in ba.items():
+            if isinstance(v, str) and v.startswith("http"):
+                ext = "fbx" if "fbx" in k else "glb"
+                stem = k.replace("_glb_url", "").replace("_fbx_url", "").replace("_url", "")
+                files[f"{stem}.{ext}"] = v
+    elif kind == "animate":
+        for field, name in (("animation_glb_url", "model.glb"), ("animation_fbx_url", "model.fbx"),
+                            ("processed_usdz_url", "model.usdz"), ("processed_armature_fbx_url", "armature.fbx"),
+                            ("processed_animation_fps_fbx_url", "model_fps.fbx")):
+            if res.get(field):
+                files[name] = res[field]
+    elif kind == "motion":
+        if res.get("motion_url"):
+            files[f"motion.{(res.get('motion_format') or 'fbx').lower()}"] = res["motion_url"]
+    else:
+        for fmt, url in (task.get("model_urls") or {}).items():
+            if url and fmt in ("glb", "fbx", "obj", "mtl", "usdz", "stl", "3mf", "blend"):
+                files[f"model.{fmt}"] = url
+        for i, tex in enumerate(task.get("texture_urls") or []):
+            if isinstance(tex, dict):
+                for mapname, url in tex.items():
+                    if url:
+                        files[f"texture_{i}_{mapname}.png"] = url
+    if task.get("thumbnail_url"):
+        files["thumbnail.png"] = task["thumbnail_url"]
+    return files
+
+
+def meshy_fetch(url: str, timeout=300) -> bytes:
+    if url.startswith("data:"):
+        return base64.b64decode(url.split(",", 1)[1])
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        ctx = ssl_context() if url.startswith("https") else None
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        raise ApiError(f"Couldn't download from Meshy: HTTP {e.code} (files expire after 3 days).") from None
+    except (urllib.error.URLError, OSError) as e:
+        raise ApiError(f"Couldn't download from Meshy: {getattr(e, 'reason', e)}") from None
+
+
+def safe_name(text: str, fallback="model") -> str:
+    out = "".join(ch if ch.isalnum() or ch in "-_ " else " " for ch in text).strip()
+    out = "_".join(out.split())[:48]
+    return out or fallback
+
+
+class ModelLibrary:
+    """Finished Meshy models kept on disk: <root>/<folder>/{info.json, model.glb, thumbnail.png, …}."""
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+
+    def entries(self) -> list[dict]:
+        out = []
+        if not self.root.is_dir():
+            return out
+        for d in self.root.iterdir():
+            info = d / "info.json"
+            if info.is_file():
+                try:
+                    e = json.loads(info.read_text("utf-8"))
+                except (OSError, ValueError):
+                    continue
+                e["dir"] = str(d)
+                out.append(e)
+        out.sort(key=lambda e: e.get("created", 0), reverse=True)
+        return out
+
+    def save(self, kind: str, task: dict, title: str, files: dict[str, bytes], extra: dict | None = None) -> dict:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        d = self.root / f"{stamp}_{safe_name(title)}"
+        n = 2
+        while d.exists():
+            d = self.root / f"{stamp}_{safe_name(title)}_{n}"
+            n += 1
+        d.mkdir(parents=True)
+        for name, data in files.items():
+            (d / name).write_bytes(data)
+        entry = {"title": title, "kind": kind, "task_id": task.get("id", ""), "created": time.time(),
+                 "expires": (task.get("expires_at") or 0) / 1000 if task.get("expires_at") else time.time() + 3 * 86400,
+                 "credits": task.get("consumed_credits"), "files": sorted(files)}
+        if extra:
+            entry.update(extra)
+        (d / "info.json").write_text(json.dumps(entry, indent=1), "utf-8")
+        entry["dir"] = str(d)
+        return entry
+
+    @staticmethod
+    def update(entry: dict, **changes):
+        entry.update(changes)
+        data = {k: v for k, v in entry.items() if k != "dir"}
+        (Path(entry["dir"]) / "info.json").write_text(json.dumps(data, indent=1), "utf-8")
+
+    @staticmethod
+    def remove(entry: dict):
+        d = Path(entry["dir"])
+        for f in d.iterdir():
+            f.unlink()
+        d.rmdir()
+
+    @staticmethod
+    def task_alive(entry: dict) -> bool:
+        """Meshy can chain from this task (input_task_id) only while its files haven't expired."""
+        return bool(entry.get("task_id")) and time.time() < float(entry.get("expires") or 0) - 600
+
+
+def meshy_run(kind: str, body: dict, key: str, library: ModelLibrary, title: str,
+              on_update=None, cancelled=lambda: False, formats=("glb",), extra=None, task_id=None) -> dict:
+    """Create (or resume) a task, wait for it, download its files into the library. Returns the entry."""
+    if not task_id:
+        task_id = meshy_create(kind, body, key)
+        if on_update:
+            on_update({"id": task_id, "status": "PENDING", "progress": 0})
+    task = meshy_wait(kind, task_id, key, on_update, cancelled)
+    if task.get("status") != "SUCCEEDED":
+        raise ApiError(meshy_task_error(task))
+    urls = meshy_task_files(kind, task)
+    want = set(formats) | {"glb"}
+    files = {}
+    for name, url in urls.items():
+        ext = name.rsplit(".", 1)[-1]
+        keep = (name == "thumbnail.png" or name.startswith("texture_") or kind in ("rig", "animate", "motion")
+                or ext in want or (ext == "mtl" and "obj" in want))
+        if keep:
+            if cancelled():
+                raise ApiError("Stopped before the download finished (the model is still on Meshy for 3 days).")
+            files[name] = meshy_fetch(url)
+    if not files:
+        raise ApiError("Meshy finished but didn't give any files to download.")
+    return library.save(kind, task, title, files, extra)
+
+
+def data_uri(data: bytes, mime: str) -> str:
+    return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
+
+
+def image_data_uri(data: bytes) -> str:
+    """Meshy takes jpg/png/webp up to 20 MB; big PNGs are re-encoded as JPEG to keep uploads small."""
+    mime = ("image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/webp" if data[8:12] == b"WEBP"
+            else "image/jpeg")
+    if len(data) > 8 * 1024 * 1024:
+        img = QImage()
+        if img.loadFromData(data):
+            buf = QBuffer()
+            buf.open(QIODevice.WriteOnly)
+            img.convertToFormat(QImage.Format_RGB888).save(buf, "JPG", 92)
+            data, mime = bytes(buf.data()), "image/jpeg"
+    return data_uri(data, mime)
+
+
+def meshy_cost(kind: str, opts: dict) -> int:
+    """Credits Meshy charges (per their pricing page), for showing before you press Go."""
+    if kind in ("image", "multi", "text"):
+        model = opts.get("ai_model", "latest")
+        t3 = model == "meshy-t3-preview"
+        if not opts.get("should_texture", True):
+            c = 10 if t3 else 20
+        elif opts.get("texture_resolution") == "8k":
+            c = 25 if t3 else 35
+        else:
+            c = 20 if t3 else 30
+        if opts.get("geometry_resolution") in ("2k", "4k"):
+            c += 5
+        if opts.get("add_low_poly"):
+            c += 10
+        return c
+    if kind == "retexture":
+        return 15 if opts.get("texture_resolution") == "8k" else 10
+    if kind in ("remesh", "rig"):
+        return 5
+    if kind == "animate":
+        return 3 * max(1, len(opts.get("action_ids") or [1]))
+    if kind == "motion":
+        return 10 if opts.get("mode", "prime") == "prime" else 3
+    return 0
 
 
 # ----------------------------------------------------------------------------
@@ -3968,6 +4337,10 @@ class ImageTab(QWidget):
         batch = self.batches.get(getattr(self, "current_batch_id", None))
         if batch and len(batch["images"]) > 1:
             m.addAction(f"Send whole batch to Stitch ({len(batch['images'])})", self.send_batch_to_stitch)
+        m.addAction("Make 3D model (Meshy)…", self.send_to_3d)
+        if batch and len(batch["images"]) > 1:
+            m.addAction(f"Make 3D model from the batch as views ({min(4, len(batch['images']))})",
+                        self.send_batch_to_3d)
         m.addAction("Upload to DeviantArt…", self.upload_da)
         self.win.add_phone_menu(m, self.phone_files, batch_files=self.phone_batch_files
                                 if batch and len(batch["images"]) > 1 else None)
@@ -3994,6 +4367,23 @@ class ImageTab(QWidget):
         if self.current_bytes:
             self.win.stitch_tab.add_image(self.current_bytes, f"seed {self.current_seed}")
             self.win.flash(f"Added to Stitch — {self.win.stitch_tab.list.count()} image(s) there (F4).")
+
+    def send_to_3d(self):
+        if self.current_bytes:
+            title = " ".join(self.prompt.toPlainText().replace(",", " ").split()[:5])
+            self.win.threed_tab.set_image(self.current_bytes, title)
+            self.win.tabs.setCurrentWidget(self.win.threed_tab)
+
+    def send_batch_to_3d(self):
+        batch = self.batches.get(getattr(self, "current_batch_id", None))
+        if not batch:
+            return
+        sel = batch.get("selected", 0)
+        imgs = [batch["images"][sel]["data"]] + [im["data"] for i, im in enumerate(batch["images"]) if i != sel]
+        title = " ".join(self.prompt.toPlainText().replace(",", " ").split()[:5])
+        self.win.threed_tab.set_views(imgs[:4], title)
+        self.win.tabs.setCurrentWidget(self.win.threed_tab)
+        self.win.flash("The image you were looking at is the front view; the others fill views 2–4.")
 
     def send_batch_to_stitch(self):
         batch = self.batches.get(getattr(self, "current_batch_id", None))
@@ -5605,7 +5995,7 @@ class DeviantArtUploadDialog(QDialog):
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, win: "MainWindow", focus_deviantart=False):
+    def __init__(self, win: "MainWindow", focus_deviantart=False, page=""):
         super().__init__(win)
         self.win = win
         self.setWindowTitle("Settings")
@@ -5782,8 +6172,54 @@ class SettingsDialog(QDialog):
         ll.addWidget(self.comfy_result)
         ll.addStretch(1)
         self.pages.addTab(local_page, "Local engine")
+
+        meshy_page = QWidget()
+        ml = QVBoxLayout(meshy_page)
+        mi = QLabel("<a href='https://www.meshy.ai'>Meshy</a> turns images and text into 3D models, and "
+                    "retextures, rigs and animates them (the <b>3D</b> tab, F5). API access needs a Meshy "
+                    "<b>Pro</b> plan or higher: meshy.ai → your avatar → <b>API</b> → Create API key. "
+                    "Models are downloaded as soon as they're done, because Meshy deletes them after 3 days.")
+        mi.setWordWrap(True)
+        mi.setOpenExternalLinks(True)
+        ml.addWidget(mi)
+        mf = QFormLayout()
+        self.meshy_key = QLineEdit(cfg.get("meshy_key", ""))
+        self.meshy_key.setEchoMode(QLineEdit.Password)
+        self.meshy_key.setPlaceholderText("msy_…")
+        mf.addRow("Meshy API key", self.meshy_key)
+        self.meshy_dir = QLineEdit(cfg.get("meshy_dir", ""))
+        self.meshy_dir.setPlaceholderText(str(win.image_tab.output_dir() / "3D") if hasattr(win, "image_tab") else "")
+        mrow = QHBoxLayout()
+        mrow.addWidget(self.meshy_dir, 1)
+        mb = QPushButton("Browse…")
+        mb.clicked.connect(lambda: self.meshy_dir.setText(
+            QFileDialog.getExistingDirectory(self, "Folder for 3D models", self.meshy_dir.text() or str(Path.home()))
+            or self.meshy_dir.text()))
+        mrow.addWidget(mb)
+        mf.addRow("Model folder", mrow)
+        mt = QPushButton("Check key")
+        self.meshy_result = QLabel("")
+        self.meshy_result.setWordWrap(True)
+
+        def check_meshy():
+            self.meshy_result.setText("Checking…")
+            w = CallWorker(meshy_balance, self.meshy_key.text().strip())
+            self._mw = w
+            w.result.connect(lambda b: self.meshy_result.setText(
+                f"✓ Key works — {int(b.get('balance', 0)):,} credits."))
+            w.failed.connect(lambda m: self.meshy_result.setText(f"✗ {m}"))
+            w.start()
+        mt.clicked.connect(check_meshy)
+        mf.addRow("", mt)
+        ml.addLayout(mf)
+        ml.addWidget(self.meshy_result)
+        ml.addStretch(1)
+        self.pages.addTab(meshy_page, "Meshy")
         if focus_deviantart:
             self.pages.setCurrentIndex(1)
+        for i in range(self.pages.count()):
+            if page and self.pages.tabText(i) == page:
+                self.pages.setCurrentIndex(i)
         self._linker = None
         self.refresh_da()
 
@@ -5867,6 +6303,13 @@ class SettingsDialog(QDialog):
         cfg.set("comfy_url", self.comfy_url.text().strip() or COMFY_DEFAULT_URL)
         cfg.set("comfy_lora_dir", self.lora_dir.text().strip())
         cfg.set("civitai_token", self.civ_token.text().strip())
+        meshy_before = cfg.get("meshy_key", "")
+        cfg.set("meshy_key", self.meshy_key.text().strip())
+        cfg.set("meshy_dir", self.meshy_dir.text().strip())
+        if hasattr(self.win, "threed_tab"):
+            QTimer.singleShot(0, self.win.threed_tab.reload_library)
+            if cfg.get("meshy_key") != meshy_before:
+                QTimer.singleShot(0, lambda: self.win.threed_tab.refresh_balance(quiet=True))
         if cfg.get("comfy_enabled") and (cfg.get("comfy_enabled"), cfg.get("comfy_url")) != local_before:
             QTimer.singleShot(0, lambda: self.win.image_tab.refresh_local(quiet=False))
         cfg.set("token", self.token.text().strip())
@@ -6227,6 +6670,1562 @@ class BootScreen(QWidget):
         p.end()
 
 
+# ----------------------------------------------------------------------------
+# 3D: a small glTF/GLB loader and OpenGL viewer (textures, skins, animations)
+# ----------------------------------------------------------------------------
+
+from array import array as _array
+
+_GLTF_COMP = {5120: ("b", 1), 5121: ("B", 1), 5122: ("h", 2), 5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4)}
+_GLTF_NCOMP = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
+_GLTF_NORM = {"b": 127.0, "B": 255.0, "h": 32767.0, "H": 65535.0}
+
+
+class GltfError(ApiError):
+    pass
+
+
+def parse_glb(data: bytes) -> tuple[dict, bytes]:
+    """Splits a .glb into its JSON and binary chunk (also accepts plain .gltf with embedded buffers)."""
+    if data[:4] == b"glTF":
+        import struct
+        length = struct.unpack_from("<I", data, 8)[0]
+        off, js, binbuf = 12, None, b""
+        while off < min(length, len(data)):
+            clen, ctype = struct.unpack_from("<II", data, off)
+            chunk = data[off + 8: off + 8 + clen]
+            if ctype == 0x4E4F534A:
+                js = json.loads(chunk.decode("utf-8"))
+            elif ctype == 0x004E4942:
+                binbuf = chunk
+            off += 8 + clen
+        if js is None:
+            raise GltfError("That file isn't a valid GLB.")
+        return js, binbuf
+    try:
+        js = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise GltfError("That file isn't a glTF/GLB model.") from None
+    uri = (js.get("buffers") or [{}])[0].get("uri", "")
+    binbuf = base64.b64decode(uri.split(",", 1)[1]) if uri.startswith("data:") else b""
+    return js, binbuf
+
+
+def gltf_accessor(g: dict, binbuf: bytes, idx: int, as_float=False):
+    """Returns (flat array, components per element)."""
+    a = g["accessors"][idx]
+    fmt, size = _GLTF_COMP[a["componentType"]]
+    n = _GLTF_NCOMP[a["type"]]
+    count = a["count"]
+    out = _array(fmt)
+    if "bufferView" in a:
+        bv = g["bufferViews"][a["bufferView"]]
+        off = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+        stride = bv.get("byteStride", 0) or size * n
+        if stride == size * n:
+            out.frombytes(binbuf[off: off + count * stride])
+        else:
+            for k in range(count):
+                s = off + k * stride
+                out.frombytes(binbuf[s: s + size * n])
+    else:
+        out.extend([0] * (count * n))
+    if as_float and fmt != "f":
+        scale = _GLTF_NORM.get(fmt, 1.0) if a.get("normalized") else 1.0
+        out = _array("f", (v / scale for v in out))
+    return out, n
+
+
+def _qmat(m16) -> QMatrix4x4:
+    """glTF matrices are column-major; QMatrix4x4's constructor wants rows."""
+    m = list(m16)
+    return QMatrix4x4(m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13],
+                      m[2], m[6], m[10], m[14], m[3], m[7], m[11], m[15])
+
+
+class GltfScene:
+    """Everything the viewer needs from a glTF file, in plain Python (no numpy)."""
+
+    def __init__(self, data: bytes):
+        g, binbuf = parse_glb(data)
+        self.g = g
+        self.nodes = g.get("nodes", [])
+        self.parents = {}
+        for i, n in enumerate(self.nodes):
+            for c in n.get("children", []):
+                self.parents[c] = i
+        self.rest = [self._trs(n) for n in self.nodes]
+        self.images = []
+        for img in g.get("images", []):
+            raw = b""
+            if "bufferView" in img:
+                bv = g["bufferViews"][img["bufferView"]]
+                raw = binbuf[bv.get("byteOffset", 0): bv.get("byteOffset", 0) + bv["byteLength"]]
+            elif img.get("uri", "").startswith("data:"):
+                raw = base64.b64decode(img["uri"].split(",", 1)[1])
+            self.images.append(raw)
+        self.textures = [t.get("source") for t in g.get("textures", [])]
+        self.prims = []        # dicts: node, skin, pos, nrm, uv, joints, weights, idx, color, image
+        lo, hi = [1e30] * 3, [-1e30] * 3
+        for ni, node in enumerate(self.nodes):
+            if "mesh" not in node:
+                continue
+            mesh = g["meshes"][node["mesh"]]
+            for p in mesh.get("primitives", []):
+                if p.get("mode", 4) != 4 or "POSITION" not in p.get("attributes", {}):
+                    continue
+                at = p["attributes"]
+                pos, _ = gltf_accessor(g, binbuf, at["POSITION"], True)
+                acc = g["accessors"][at["POSITION"]]
+                prim = {"node": ni, "skin": node.get("skin"), "pos": pos, "count": len(pos) // 3}
+                prim["nrm"] = gltf_accessor(g, binbuf, at["NORMAL"], True)[0] if "NORMAL" in at else None
+                prim["uv"] = gltf_accessor(g, binbuf, at["TEXCOORD_0"], True)[0] if "TEXCOORD_0" in at else None
+                if node.get("skin") is not None and "JOINTS_0" in at and "WEIGHTS_0" in at:
+                    j, _ = gltf_accessor(g, binbuf, at["JOINTS_0"])
+                    prim["joints"] = _array("f", j)
+                    prim["weights"] = gltf_accessor(g, binbuf, at["WEIGHTS_0"], True)[0]
+                else:
+                    prim["skin"] = None
+                if "indices" in p:
+                    idx, _ = gltf_accessor(g, binbuf, p["indices"])
+                    prim["idx"] = _array("I", idx)
+                else:
+                    prim["idx"] = _array("I", range(prim["count"]))
+                mat = g.get("materials", [])[p["material"]] if "material" in p else {}
+                pbr = mat.get("pbrMetallicRoughness", {})
+                prim["color"] = pbr.get("baseColorFactor", [1, 1, 1, 1])
+                tex = pbr.get("baseColorTexture", {}).get("index")
+                prim["image"] = self.textures[tex] if tex is not None and tex < len(self.textures) else None
+                if prim["nrm"] is None:
+                    prim["nrm"] = self._normals(pos, prim["idx"])
+                if prim["uv"] is None:
+                    prim["uv"] = _array("f", [0.0] * (prim["count"] * 2))
+                self.prims.append(prim)
+                # bounds in world space (rest pose), from the accessor's min/max corners
+                w = self.world_rest(ni) if prim["skin"] is None else QMatrix4x4()
+                mn, mx = acc.get("min"), acc.get("max")
+                if not mn or not mx:
+                    mn = [min(pos[k::3]) for k in range(3)]
+                    mx = [max(pos[k::3]) for k in range(3)]
+                for cx in (mn[0], mx[0]):
+                    for cy in (mn[1], mx[1]):
+                        for cz in (mn[2], mx[2]):
+                            v = w.map(QVector3D(cx, cy, cz))
+                            for k, c in enumerate((v.x(), v.y(), v.z())):
+                                lo[k], hi[k] = min(lo[k], c), max(hi[k], c)
+        if not self.prims:
+            raise GltfError("The model has no triangles to show.")
+        self.bounds = (lo, hi)
+        self.skins = []
+        for s in g.get("skins", []):
+            ibm = []
+            if "inverseBindMatrices" in s:
+                m, _ = gltf_accessor(g, binbuf, s["inverseBindMatrices"], True)
+                ibm = [_qmat(m[k * 16:(k + 1) * 16]) for k in range(len(s["joints"]))]
+            else:
+                ibm = [QMatrix4x4() for _ in s["joints"]]
+            self.skins.append({"joints": s["joints"], "ibm": ibm})
+        self.animations = []
+        for ai, an in enumerate(g.get("animations", [])):
+            samplers = []
+            for sm in an.get("samplers", []):
+                t, _ = gltf_accessor(g, binbuf, sm["input"], True)
+                v, n = gltf_accessor(g, binbuf, sm["output"], True)
+                samplers.append({"t": t, "v": v, "n": n, "interp": sm.get("interpolation", "LINEAR")})
+            chans = []
+            for ch in an.get("channels", []):
+                tgt = ch.get("target", {})
+                if "node" in tgt and tgt.get("path") in ("translation", "rotation", "scale"):
+                    chans.append((tgt["node"], tgt["path"], samplers[ch["sampler"]]))
+            length = max((s["t"][-1] for s in samplers if len(s["t"])), default=0.0)
+            if chans and length > 0:
+                self.animations.append({"name": an.get("name") or f"Clip {ai + 1}", "chans": chans, "length": length})
+
+    @staticmethod
+    def _trs(n):
+        if "matrix" in n:
+            return ("m", _qmat(n["matrix"]))
+        t = n.get("translation", [0, 0, 0])
+        r = n.get("rotation", [0, 0, 0, 1])
+        s = n.get("scale", [1, 1, 1])
+        return ("trs", QVector3D(*t), QQuaternion(r[3], r[0], r[1], r[2]), QVector3D(*s))
+
+    @staticmethod
+    def _compose(trs) -> QMatrix4x4:
+        if trs[0] == "m":
+            return QMatrix4x4(trs[1])
+        m = QMatrix4x4()
+        m.translate(trs[1])
+        m.rotate(trs[2])
+        m.scale(trs[3])
+        return m
+
+    def world_rest(self, ni) -> QMatrix4x4:
+        m = self._compose(self.rest[ni])
+        p = self.parents.get(ni)
+        while p is not None:
+            m = self._compose(self.rest[p]) * m
+            p = self.parents.get(p)
+        return m
+
+    @staticmethod
+    def _normals(pos, idx):
+        nrm = [0.0] * len(pos)
+        for k in range(0, len(idx) - 2, 3):
+            a, b, c = idx[k] * 3, idx[k + 1] * 3, idx[k + 2] * 3
+            ux, uy, uz = pos[b] - pos[a], pos[b + 1] - pos[a + 1], pos[b + 2] - pos[a + 2]
+            vx, vy, vz = pos[c] - pos[a], pos[c + 1] - pos[a + 1], pos[c + 2] - pos[a + 2]
+            nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+            for v in (a, b, c):
+                nrm[v] += nx; nrm[v + 1] += ny; nrm[v + 2] += nz
+        return _array("f", nrm)
+
+    @staticmethod
+    def _sample(s, t):
+        times, vals, n = s["t"], s["v"], s["n"]
+        cubic = s["interp"] == "CUBICSPLINE"
+        stride = n * 3 if cubic else n
+        mid = n if cubic else 0
+
+        def val(i):
+            return vals[i * stride + mid: i * stride + mid + n]
+        if t <= times[0]:
+            return val(0), None, 0.0
+        if t >= times[-1]:
+            return val(len(times) - 1), None, 0.0
+        import bisect
+        i = bisect.bisect_right(times, t) - 1
+        if s["interp"] == "STEP":
+            return val(i), None, 0.0
+        f = (t - times[i]) / max(times[i + 1] - times[i], 1e-9)
+        return val(i), val(i + 1), f
+
+    def pose(self, anim: dict | None, t: float) -> list:
+        """World matrices for every node at time t of the animation (rest pose if None)."""
+        local = list(self.rest)
+        if anim:
+            over: dict[int, list] = {}
+            for node, path, s in anim["chans"]:
+                a, b, f = self._sample(s, t)
+                cur = over.setdefault(node, list(local[node]) if local[node][0] == "trs"
+                                      else ["trs", QVector3D(), QQuaternion(), QVector3D(1, 1, 1)])
+                if path == "rotation":
+                    qa = QQuaternion(a[3], a[0], a[1], a[2])
+                    q = QQuaternion.slerp(qa, QQuaternion(b[3], b[0], b[1], b[2]), f) if b else qa
+                    cur[2] = q.normalized()
+                else:
+                    v = [a[k] + (b[k] - a[k]) * f for k in range(3)] if b else list(a[:3])
+                    cur[1 if path == "translation" else 3] = QVector3D(*v)
+            for node, cur in over.items():
+                local[node] = tuple(cur)
+        world: list = [None] * len(self.nodes)
+
+        def w(i):
+            if world[i] is None:
+                p = self.parents.get(i)
+                world[i] = (w(p) * self._compose(local[i])) if p is not None else self._compose(local[i])
+            return world[i]
+        for i in range(len(self.nodes)):
+            w(i)
+        return world
+
+
+_VERT = """#version 330 core
+layout(location=0) in vec3 a_pos;
+layout(location=1) in vec3 a_nrm;
+layout(location=2) in vec2 a_uv;
+layout(location=3) in vec4 a_joints;
+layout(location=4) in vec4 a_weights;
+uniform mat4 u_vp;
+uniform mat4 u_model;
+uniform bool u_skinned;
+uniform mat4 u_joints[MAXJ];
+out vec3 v_nrm;
+out vec2 v_uv;
+void main() {
+    mat4 m = u_model;
+    if (u_skinned) {
+        m = a_weights.x * u_joints[int(a_joints.x)] + a_weights.y * u_joints[int(a_joints.y)]
+          + a_weights.z * u_joints[int(a_joints.z)] + a_weights.w * u_joints[int(a_joints.w)];
+    }
+    vec4 wp = m * vec4(a_pos, 1.0);
+    v_nrm = mat3(m) * a_nrm;
+    v_uv = a_uv;
+    gl_Position = u_vp * wp;
+}
+"""
+_FRAG = """#version 330 core
+in vec3 v_nrm;
+in vec2 v_uv;
+uniform sampler2D u_tex;
+uniform bool u_has_tex;
+uniform vec4 u_color;
+uniform vec3 u_light;
+uniform vec3 u_view;
+out vec4 frag;
+void main() {
+    vec3 n = normalize(v_nrm);
+    if (!gl_FrontFacing) n = -n;
+    vec4 base = u_color * (u_has_tex ? texture(u_tex, v_uv) : vec4(1.0));
+    if (base.a < 0.05) discard;
+    float d = max(dot(n, normalize(u_light)), 0.0);
+    float fill = max(dot(n, normalize(vec3(-0.6, 0.3, -0.7))), 0.0);
+    float rim = pow(1.0 - max(dot(n, normalize(u_view)), 0.0), 3.0);
+    vec3 c = base.rgb * (0.38 + 0.72 * d + 0.18 * fill) + vec3(0.12) * rim;
+    frag = vec4(c, base.a);
+}
+"""
+
+
+class ModelView(QOpenGLWidget):
+    """Spin (drag), zoom (wheel), pan (right-drag or Shift-drag) a glTF model; plays its animations."""
+    clips_changed = Signal(list)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        fmt = QSurfaceFormat()
+        fmt.setVersion(3, 3)
+        fmt.setProfile(QSurfaceFormat.CoreProfile)
+        fmt.setDepthBufferSize(24)
+        fmt.setSamples(4)
+        self.setFormat(fmt)
+        self.setMinimumSize(240, 200)
+        self.scene: GltfScene | None = None
+        self._pending: GltfScene | None = None
+        self._gpu: list = []
+        self._textures: dict = {}
+        self.prog = None
+        self.yaw, self.pitch, self.dist = 35.0, 15.0, 3.0
+        self.target = QVector3D(0, 0, 0)
+        self.radius = 1.0
+        self.anim_index = -1
+        self.playing = True
+        self.t0 = time.monotonic()
+        self.t_paused = 0.0
+        self._drag = None
+        self.message = "No model yet."
+        self.failed = False
+        self._timer = QTimer(self, interval=33, timeout=self._tick)
+
+    # ---- public
+    def set_model(self, data: bytes | None):
+        if not data:
+            self.scene = None
+            self._pending = None
+            self.message = "No model yet."
+            self.clips_changed.emit([])
+            self.update()
+            return
+        try:
+            scene = GltfScene(data)
+        except Exception as e:  # noqa: BLE001
+            self.scene = None
+            self.message = f"Couldn't show this model: {e}"
+            self.clips_changed.emit([])
+            self.update()
+            return
+        self._pending = scene
+        lo, hi = scene.bounds
+        self.target = QVector3D(*[(lo[k] + hi[k]) / 2 for k in range(3)])
+        self.radius = max(1e-3, math.sqrt(sum((hi[k] - lo[k]) ** 2 for k in range(3))) / 2)
+        self.dist = self.radius * 3.2
+        self.yaw, self.pitch = 35.0, 12.0
+        self.anim_index = 0 if scene.animations else -1
+        self.t0 = time.monotonic()
+        self.clips_changed.emit([a["name"] for a in scene.animations])
+        self._timer.start() if scene.animations else self._timer.stop()
+        self.update()
+
+    def set_clip(self, i: int):
+        self.anim_index = i
+        self.t0 = time.monotonic()
+        self.update()
+
+    def set_playing(self, on: bool):
+        if on and not self.playing:
+            self.t0 = time.monotonic() - self.t_paused
+        elif not on and self.playing:
+            self.t_paused = time.monotonic() - self.t0
+        self.playing = on
+        self.update()
+
+    def reset_view(self):
+        if self.scene:
+            self.yaw, self.pitch, self.dist = 35.0, 12.0, self.radius * 3.2
+            self.update()
+
+    # ---- GL
+    def initializeGL(self):
+        f = self.context().functions()
+        f.glEnable(0x0B71)    # DEPTH_TEST
+        self.failed = False
+        self.context().aboutToBeDestroyed.connect(self._cleanup)
+        if self.scene is not None and self._pending is None:
+            self._pending = self.scene      # new context (e.g. the widget was re-parented): upload again
+
+    def _cleanup(self):
+        self.makeCurrent()
+        self._release()
+        self.prog = None
+        self.doneCurrent()
+
+    def _upload(self, scene: GltfScene):
+        self._release()
+        maxj = max([len(s["joints"]) for s in scene.skins] + [1])
+        prog = QOpenGLShaderProgram(self)
+        ok = prog.addShaderFromSourceCode(QOpenGLShader.Vertex, _VERT.replace("MAXJ", str(maxj)))
+        ok = ok and prog.addShaderFromSourceCode(QOpenGLShader.Fragment, _FRAG)
+        ok = ok and prog.link()
+        if not ok:
+            self.failed = True
+            self.message = "This computer's graphics driver couldn't run the 3D viewer."
+            return
+        self.prog = prog
+        prog.bind()
+        for p in scene.prims:
+            vao = QOpenGLVertexArrayObject(self)
+            vao.create()
+            vao.bind()
+            bufs = []
+            for loc, arr, n in ((0, p["pos"], 3), (1, p["nrm"], 3), (2, p["uv"], 2),
+                                (3, p.get("joints"), 4), (4, p.get("weights"), 4)):
+                if arr is None:
+                    continue
+                b = QOpenGLBuffer(QOpenGLBuffer.VertexBuffer)
+                b.create()
+                b.bind()
+                raw = arr.tobytes()
+                b.allocate(raw, len(raw))
+                prog.enableAttributeArray(loc)
+                prog.setAttributeBuffer(loc, 0x1406, 0, n, 0)    # GL_FLOAT
+                bufs.append(b)
+            ib = QOpenGLBuffer(QOpenGLBuffer.IndexBuffer)
+            ib.create()
+            ib.bind()
+            raw = p["idx"].tobytes()
+            ib.allocate(raw, len(raw))
+            bufs.append(ib)
+            vao.release()
+            tex = None
+            if p["image"] is not None:
+                tex = self._textures.get(p["image"])
+                if tex is None:
+                    img = QImage()
+                    if img.loadFromData(scene.images[p["image"]]):
+                        tex = QOpenGLTexture(img.convertToFormat(QImage.Format_RGBA8888))
+                        tex.setMinificationFilter(QOpenGLTexture.LinearMipMapLinear)
+                        tex.setMagnificationFilter(QOpenGLTexture.Linear)
+                        tex.setWrapMode(QOpenGLTexture.Repeat)
+                        self._textures[p["image"]] = tex
+            self._gpu.append({"vao": vao, "bufs": bufs, "n": len(p["idx"]), "tex": tex, "prim": p})
+        prog.release()
+        self.scene = scene
+
+    def _release(self):
+        for g in self._gpu:
+            g["vao"].destroy()
+            for b in g["bufs"]:
+                b.destroy()
+        for t in self._textures.values():
+            t.destroy()
+        self._gpu, self._textures = [], {}
+
+    def paintGL(self):
+        f = self.context().functions()
+        bg = qc("field")
+        f.glClearColor(bg.redF(), bg.greenF(), bg.blueF(), 1.0)
+        f.glClear(0x00004000 | 0x00000100)
+        if self._pending is not None:
+            scene, self._pending = self._pending, None
+            self._upload(scene)
+        if not self.scene or not self.prog:
+            return
+        f.glEnable(0x0B71)
+        f.glEnable(0x0BE2)    # BLEND
+        f.glBlendFunc(0x0302, 0x0303)
+        w, h = self.width(), self.height()
+        proj = QMatrix4x4()
+        proj.perspective(40.0, w / max(1, h), self.radius * 0.02, self.radius * 60)
+        eye = self._eye()
+        view = QMatrix4x4()
+        view.lookAt(eye, self.target, QVector3D(0, 1, 0))
+        anim = self.scene.animations[self.anim_index] if 0 <= self.anim_index < len(self.scene.animations) else None
+        t = 0.0
+        if anim:
+            t = ((time.monotonic() - self.t0) if self.playing else self.t_paused) % anim["length"]
+        world = self.scene.pose(anim, t)
+        p = self.prog
+        p.bind()
+        p.setUniformValue("u_vp", proj * view)
+        p.setUniformValue("u_light", QVector3D(0.5, 1.0, 0.8))
+        p.setUniformValue("u_view", eye - self.target)
+        p.setUniformValue1i("u_tex", 0)
+        for g in self._gpu:
+            pr = g["prim"]
+            skinned = pr["skin"] is not None and pr["skin"] < len(self.scene.skins)
+            p.setUniformValue1i("u_skinned", 1 if skinned else 0)
+            if skinned:
+                sk = self.scene.skins[pr["skin"]]
+                for j, (node, ibm) in enumerate(zip(sk["joints"], sk["ibm"])):
+                    p.setUniformValue(f"u_joints[{j}]", world[node] * ibm)
+                p.setUniformValue("u_model", QMatrix4x4())
+            else:
+                p.setUniformValue("u_model", world[pr["node"]])
+            c = pr["color"]
+            p.setUniformValue("u_color", QVector4D(c[0], c[1], c[2], c[3] if len(c) > 3 else 1.0))
+            p.setUniformValue1i("u_has_tex", 1 if g["tex"] else 0)
+            if g["tex"]:
+                g["tex"].bind(0)
+            g["vao"].bind()
+            f.glDrawElements(0x0004, g["n"], 0x1405, VoidPtr(0))    # TRIANGLES, UNSIGNED_INT
+            g["vao"].release()
+        p.release()
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        ctx = self.context()
+        if ctx is None or not ctx.isValid():
+            self.failed = True
+            self.message = ("The 3D preview needs OpenGL 3.3, which isn't available here. "
+                            "Your models are still saved — right-click one → Open folder.")
+        if not self.scene or self.failed:
+            qp = QPainter(self)
+            qp.setPen(qc("dim"))
+            qp.drawText(self.rect().adjusted(20, 20, -20, -20), Qt.AlignCenter | Qt.TextWordWrap, self.message)
+            qp.end()
+
+    def _eye(self) -> QVector3D:
+        yr, pr = math.radians(self.yaw), math.radians(self.pitch)
+        return self.target + QVector3D(math.cos(pr) * math.sin(yr), math.sin(pr), math.cos(pr) * math.cos(yr)) * self.dist
+
+    def _tick(self):
+        if self.playing and self.isVisible():
+            self.update()
+
+    # ---- mouse
+    def mousePressEvent(self, e):
+        self._drag = (e.position(), e.buttons(), e.modifiers())
+
+    def mouseMoveEvent(self, e):
+        if not self._drag:
+            return
+        last, buttons, mods = self._drag
+        d = e.position() - last
+        self._drag = (e.position(), buttons, mods)
+        if buttons & Qt.RightButton or buttons & Qt.MiddleButton or mods & Qt.ShiftModifier:
+            yr = math.radians(self.yaw)
+            right = QVector3D(math.cos(yr), 0, -math.sin(yr))
+            s = self.dist / max(1, self.height()) * 1.2
+            self.target += right * (-d.x() * s) + QVector3D(0, d.y() * s, 0)
+        else:
+            self.yaw -= d.x() * 0.5
+            self.pitch = max(-85.0, min(85.0, self.pitch + d.y() * 0.4))
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        self._drag = None
+
+    def mouseDoubleClickEvent(self, e):
+        self.reset_view()
+
+    def wheelEvent(self, e):
+        self.dist = max(self.radius * 0.3, min(self.radius * 20, self.dist * (0.88 ** (e.angleDelta().y() / 120))))
+        self.update()
+
+
+class MeshyWorker(QThread):
+    """Runs one Meshy task (create → wait → download) and reports progress."""
+    update = Signal(dict)
+    done = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, kind, body, key, library, title, formats, extra, task_id=None):
+        super().__init__()
+        self.kind, self.body, self.key, self.library = kind, body, key, library
+        self.title, self.formats, self.extra, self.task_id = title, formats, extra, task_id
+        self.stop = False
+
+    def run(self):
+        try:
+            entry = meshy_run(self.kind, self.body, self.key, self.library, self.title,
+                              on_update=self.update.emit, cancelled=lambda: self.stop,
+                              formats=self.formats, extra=self.extra, task_id=self.task_id)
+            self.done.emit(entry)
+        except ApiError as e:
+            self.failed.emit(str(e))
+        except Exception as e:  # noqa: BLE001
+            self.failed.emit(f"{type(e).__name__}: {e}")
+
+
+class ImageSlot(QLabel):
+    """A small square that holds one input image (click to pick a file, or drop one)."""
+    changed = Signal()
+
+    def __init__(self, text="Click or drop an image", size=148):
+        super().__init__()
+        self.data: bytes | None = None
+        self.empty_text = text
+        self.setFixedSize(size, size)
+        self.setAlignment(Qt.AlignCenter)
+        self.setWordWrap(True)
+        self.setObjectName("slot")
+        self.setAcceptDrops(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setStyleSheet(f"QLabel#slot {{ border: 1px dashed {T['dim']}; }}")
+        self.set_data(None)
+
+    def set_data(self, data: bytes | None):
+        self.data = data
+        if data:
+            pm = QPixmap()
+            pm.loadFromData(data)
+            self.setPixmap(pm.scaled(self.width() - 6, self.height() - 6, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            self.setToolTip("Click to replace, right-click to clear.")
+        else:
+            self.setPixmap(QPixmap())
+            self.setText(self.empty_text)
+            self.setToolTip("")
+        self.changed.emit()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.RightButton:
+            self.set_data(None)
+            return
+        fn, _ = QFileDialog.getOpenFileName(self, "Pick an image", str(Path.home()),
+                                            "Images (*.png *.jpg *.jpeg *.webp)")
+        if fn:
+            try:
+                self.set_data(Path(fn).read_bytes())
+            except OSError:
+                pass
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() or e.mimeData().hasImage():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        for u in e.mimeData().urls():
+            if u.isLocalFile():
+                try:
+                    self.set_data(Path(u.toLocalFile()).read_bytes())
+                    return
+                except OSError:
+                    pass
+
+
+class ThreeDTab(QWidget):
+    """Meshy: turn images or text into 3D models, then retexture, remesh, rig and animate them."""
+    MODES = [("image", "Image → 3D"), ("multi", "Several views → 3D"), ("text", "Text → 3D"),
+             ("retexture", "Retexture a model"), ("remesh", "Remesh / convert a model"),
+             ("rig", "Rig a character"), ("animate", "Animate a rigged character"),
+             ("motion", "Text → motion (custom animation)")]
+
+    def __init__(self, win: "MainWindow"):
+        super().__init__()
+        self.win, self.cfg = win, win.cfg
+        self.jobs: list[dict] = []
+        self.anim_lib: list[dict] = []
+        self._anim_loading = False
+        self.current: dict | None = None
+        split = QSplitter(Qt.Horizontal, self)
+        QHBoxLayout(self).addWidget(split)
+
+        # ---------------- left: what to make
+        left_inner = QWidget()
+        ll = QVBoxLayout(left_inner)
+        ll.setContentsMargins(0, 0, 6, 0)
+        top = QHBoxLayout()
+        top.addWidget(labelled("Make with Meshy"))
+        top.addStretch(1)
+        self.credits = QLabel("")
+        self.credits.setObjectName("dim")
+        top.addWidget(self.credits)
+        rb = QToolButton()
+        rb.setText("↻")
+        rb.setToolTip("Refresh your Meshy credit balance")
+        rb.clicked.connect(self.refresh_balance)
+        top.addWidget(rb)
+        ll.addLayout(top)
+        self.mode = QComboBox()
+        for key, name in self.MODES:
+            self.mode.addItem(name, key)
+        ll.addWidget(self.mode)
+
+        # inputs
+        self.in_box = QGroupBox("Input")
+        il = QVBoxLayout(self.in_box)
+        self.slot = ImageSlot("Click or drop an image — or right-click one on the Images tab → Make 3D model")
+        srow = QHBoxLayout()
+        srow.addWidget(self.slot)
+        srow.addStretch(1)
+        self.slot_row = QWidget()
+        self.slot_row.setLayout(srow)
+        srow.setContentsMargins(0, 0, 0, 0)
+        il.addWidget(self.slot_row)
+        self.multi = [ImageSlot(t, 92) for t in ("Front", "View 2", "View 3", "View 4")]
+        mrow = QHBoxLayout()
+        mrow.setContentsMargins(0, 0, 0, 0)
+        for s in self.multi:
+            mrow.addWidget(s)
+        mrow.addStretch(1)
+        self.multi_row = QWidget()
+        self.multi_row.setLayout(mrow)
+        il.addWidget(self.multi_row)
+        self.prompt = QPlainTextEdit()
+        self.prompt.setPlaceholderText("Describe the object, e.g. “a brass desk lamp shaped like a goose, 1950s atomic style”")
+        self.prompt.setMaximumHeight(90)
+        il.addWidget(self.prompt)
+        self.source_label = QLabel("")
+        self.source_label.setWordWrap(True)
+        self.source_label.setObjectName("dim")
+        il.addWidget(self.source_label)
+        self.motion_prompt = self.prompt   # same box; the placeholder changes with the mode
+        ll.addWidget(self.in_box)
+
+        # generation options (image/multi/text)
+        self.gen_box = QGroupBox("Model")
+        gf = QFormLayout(self.gen_box)
+        self.ai_model = QComboBox()
+        self.topology = QComboBox()
+        self.topology.addItem("Triangles", "triangle")
+        self.topology.addItem("Quads", "quad")
+        self.polycount = QSpinBox()
+        self.polycount.setRange(100, 300000)
+        self.polycount.setSingleStep(5000)
+        self.polycount.setValue(int(self.cfg.get("meshy_polycount", 30000)))
+        self.remesh_cb = QCheckBox("Remesh (clean topology at the polycount above)")
+        self.remesh_cb.setChecked(True)
+        self.geo_res = QComboBox()
+        self.geo_res.addItem("Standard", "standard")
+        self.geo_res.addItem("Ultra 2K (+5 credits)", "2k")
+        self.geo_res.addItem("Ultra 4K (+5 credits)", "4k")
+        self.pose = QComboBox()
+        for n, v in (("As drawn", ""), ("A-pose (for rigging)", "a-pose"), ("T-pose (for rigging)", "t-pose")):
+            self.pose.addItem(n, v)
+        self.low_poly = QCheckBox("Also make a low-poly version (+10 credits, Meshy 7.5)")
+        self.enhance = QCheckBox("Enhance the input image")
+        self.enhance.setChecked(True)
+        gf.addRow("AI model", self.ai_model)
+        gf.addRow("Topology", self.topology)
+        gf.addRow("Polycount", self.polycount)
+        gf.addRow("", self.remesh_cb)
+        gf.addRow("Geometry", self.geo_res)
+        gf.addRow("Pose", self.pose)
+        gf.addRow("", self.low_poly)
+        gf.addRow("", self.enhance)
+        ll.addWidget(self.gen_box)
+
+        # texture options (image/multi/text/retexture)
+        self.tex_box = QGroupBox("Texture")
+        tf = QFormLayout(self.tex_box)
+        self.texture = QCheckBox("Texture the model")
+        self.texture.setChecked(True)
+        self.tex_model = QComboBox()
+        self.tex_res = QComboBox()
+        self.tex_res.addItem("2K", "2k")
+        self.tex_res.addItem("4K", "4k")
+        self.tex_res.addItem("8K (+5 credits)", "8k")
+        self.pbr = QCheckBox("PBR maps (metallic, roughness, normal)")
+        self.no_light = QCheckBox("Remove baked-in lighting")
+        self.no_light.setChecked(True)
+        self.orig_uv = QCheckBox("Keep the model's own UVs")
+        self.orig_uv.setChecked(True)
+        self.tex_prompt = QLineEdit()
+        self.tex_prompt.setPlaceholderText("optional — describe the surface, e.g. “weathered red paint, chrome trim”")
+        self.tex_image = ImageSlot("Style image (optional)", 92)
+        tf.addRow("", self.texture)
+        tf.addRow("Texture model", self.tex_model)
+        tf.addRow("Resolution", self.tex_res)
+        tf.addRow("", self.pbr)
+        tf.addRow("", self.no_light)
+        tf.addRow("", self.orig_uv)
+        tf.addRow("Texture prompt", self.tex_prompt)
+        tf.addRow("Style image", self.tex_image)
+        ll.addWidget(self.tex_box)
+
+        # rigging
+        self.rig_box = QGroupBox("Rig")
+        rf = QFormLayout(self.rig_box)
+        self.rig_type = QComboBox()
+        self.rig_type.addItem("Biped (humanoid)", "biped")
+        self.rig_type.addItem("Quadruped (four legs)", "quadruped")
+        self.rig_height = QDoubleSpinBox()
+        self.rig_height.setRange(0.1, 20.0)
+        self.rig_height.setValue(1.7)
+        self.rig_height.setSuffix(" m")
+        self.skeleton = QComboBox()
+        for n, v in MESHY_SKELETONS:
+            self.skeleton.addItem(n, v)
+        self.fingers = QCheckBox("Include finger bones")
+        rf.addRow("Body", self.rig_type)
+        rf.addRow("Height", self.rig_height)
+        rf.addRow("Skeleton", self.skeleton)
+        rf.addRow("", self.fingers)
+        ll.addWidget(self.rig_box)
+
+        # animation library
+        self.anim_box = QGroupBox("Animations (pick up to 10 — they're joined into one file)")
+        al = QVBoxLayout(self.anim_box)
+        ar = QHBoxLayout()
+        self.anim_search = QLineEdit()
+        self.anim_search.setPlaceholderText("Search: walk, dance, punch, sit…")
+        self.anim_cat = QComboBox()
+        self.anim_cat.addItem("All", "")
+        ar.addWidget(self.anim_search, 1)
+        ar.addWidget(self.anim_cat)
+        al.addLayout(ar)
+        self.anim_list = QListWidget()
+        self.anim_list.setSelectionMode(QListWidget.MultiSelection)
+        self.anim_list.setMinimumHeight(160)
+        al.addWidget(self.anim_list)
+        self.fps = QComboBox()
+        for n, v in (("Original frame rate", 0), ("24 fps", 24), ("25 fps", 25), ("30 fps", 30), ("60 fps", 60)):
+            self.fps.addItem(n, v)
+        self.usdz = QCheckBox("Also make a USDZ (Apple AR)")
+        prow = QHBoxLayout()
+        prow.addWidget(self.fps)
+        prow.addWidget(self.usdz)
+        prow.addStretch(1)
+        al.addLayout(prow)
+        ll.addWidget(self.anim_box)
+
+        # motion
+        self.motion_box = QGroupBox("Motion")
+        mf = QFormLayout(self.motion_box)
+        self.motion_mode = QComboBox()
+        self.motion_mode.addItem("Prime — best quality, FBX (10 credits)", "prime")
+        self.motion_mode.addItem("Swift — quick, BVH (3 credits)", "swift")
+        self.motion_len = QDoubleSpinBox()
+        self.motion_len.setRange(2.0, 10.0)
+        self.motion_len.setSingleStep(0.5)
+        self.motion_len.setValue(4.0)
+        self.motion_len.setSuffix(" s")
+        self.motion_apply = QCheckBox("Apply it to the selected rigged character (+3 credits)")
+        self.motion_apply.setChecked(True)
+        mf.addRow("Mode", self.motion_mode)
+        mf.addRow("Length", self.motion_len)
+        mf.addRow("", self.motion_apply)
+        ll.addWidget(self.motion_box)
+
+        # output
+        self.out_box = QGroupBox("Download")
+        of = QVBoxLayout(self.out_box)
+        frow = QHBoxLayout()
+        self.fmt_checks = {}
+        saved = set(self.cfg.get("meshy_formats", ["glb"]))
+        for f in MESHY_REMESH_FORMATS:
+            cb = QCheckBox(f.upper())
+            cb.setChecked(f in saved or f == "glb")
+            if f == "glb":
+                cb.setEnabled(False)
+                cb.setToolTip("Always kept — it's what the viewer shows.")
+            self.fmt_checks[f] = cb
+            frow.addWidget(cb)
+        frow.addStretch(1)
+        of.addLayout(frow)
+        self.title = QLineEdit()
+        self.title.setPlaceholderText("Name in your library (optional)")
+        of.addWidget(self.title)
+        ll.addWidget(self.out_box)
+        ll.addStretch(1)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(left_inner)
+        left = QWidget()
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(0, 0, 0, 0)
+        lv.addWidget(scroll, 1)
+        go = QHBoxLayout()
+        self.cost = QLabel("")
+        self.cost.setObjectName("dim")
+        go.addWidget(self.cost, 1)
+        self.go_btn = QPushButton("Make it")
+        self.go_btn.setObjectName("generate")
+        self.go_btn.clicked.connect(self.start)
+        go.addWidget(self.go_btn)
+        lv.addLayout(go)
+        self.jobs_list = QListWidget()
+        self.jobs_list.setMaximumHeight(96)
+        self.jobs_list.setToolTip("Running Meshy tasks. Right-click to stop watching one.")
+        self.jobs_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.jobs_list.customContextMenuRequested.connect(self.job_menu)
+        self.jobs_list.hide()
+        lv.addWidget(self.jobs_list)
+        split.addWidget(left)
+
+        # ---------------- right: viewer + library
+        right = QSplitter(Qt.Vertical)
+        vw = QWidget()
+        vl = QVBoxLayout(vw)
+        vl.setContentsMargins(0, 0, 0, 0)
+        self.viewer = ModelView()
+        self.viewer.message = ("Your 3D models show up here.\nDrag to spin · wheel to zoom · "
+                               "right-drag to move · double-click to reset.")
+        vl.addWidget(self.viewer, 1)
+        vb = QHBoxLayout()
+        self.model_info = QLabel("")
+        self.model_info.setObjectName("dim")
+        vb.addWidget(self.model_info, 1)
+        self.clip = QComboBox()
+        self.clip.setMinimumWidth(160)
+        self.clip.hide()
+        self.clip.currentIndexChanged.connect(lambda i: self.viewer.set_clip(i))
+        self.play = QPushButton("Pause")
+        self.play.hide()
+        self.play.clicked.connect(self.toggle_play)
+        self.viewer.clips_changed.connect(self.on_clips)
+        reset = QPushButton("Reset view")
+        reset.clicked.connect(self.viewer.reset_view)
+        vb.addWidget(self.clip)
+        vb.addWidget(self.play)
+        vb.addWidget(reset)
+        vl.addLayout(vb)
+        right.addWidget(vw)
+
+        lw = QWidget()
+        lib = QVBoxLayout(lw)
+        lib.setContentsMargins(0, 0, 0, 0)
+        lh = QHBoxLayout()
+        lh.addWidget(labelled("Your models"))
+        lh.addStretch(1)
+        for text, slot in (("Open…", self.import_model), ("Folder", self.open_folder)):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            lh.addWidget(b)
+        lib.addLayout(lh)
+        self.library_list = QListWidget()
+        self.library_list.setViewMode(QListWidget.IconMode)
+        self.library_list.setIconSize(QSize(96, 96))
+        self.library_list.setResizeMode(QListWidget.Adjust)
+        self.library_list.setMovement(QListWidget.Static)
+        self.library_list.setWordWrap(True)
+        self.library_list.setGridSize(QSize(124, 140))
+        self.library_list.currentItemChanged.connect(lambda *_: self.show_selected())
+        self.library_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.library_list.customContextMenuRequested.connect(self.library_menu)
+        lib.addWidget(self.library_list, 1)
+        right.addWidget(lw)
+        right.setStretchFactor(0, 3)
+        right.setStretchFactor(1, 2)
+        split.addWidget(right)
+        split.setStretchFactor(0, 2)
+        split.setStretchFactor(1, 3)
+        split.setSizes([460, 760])
+
+        for w in (self.texture, self.pbr, self.low_poly, self.remesh_cb, self.motion_apply):
+            w.toggled.connect(self.update_cost)
+        for w in (self.ai_model, self.tex_res, self.geo_res, self.motion_mode, self.tex_model):
+            w.currentIndexChanged.connect(self.update_cost)
+        self.anim_list.itemSelectionChanged.connect(self.on_anim_pick)
+        self.anim_search.textChanged.connect(self.fill_anims)
+        self.anim_cat.currentIndexChanged.connect(self.fill_anims)
+        self.mode.currentIndexChanged.connect(self.on_mode)
+        self.mode.setCurrentIndex(max(0, [k for k, _ in self.MODES].index(self.cfg.get("meshy_mode", "image"))))
+        self.on_mode()
+        self.reload_library()
+        QTimer.singleShot(400, self.resume_pending)
+
+    # ---------------- paths / config
+    def key(self) -> str:
+        return self.cfg.get("meshy_key", "").strip()
+
+    def models_dir(self) -> Path:
+        d = self.cfg.get("meshy_dir")
+        return Path(d).expanduser() if d else self.win.image_tab.output_dir() / "3D"
+
+    def library(self) -> ModelLibrary:
+        return ModelLibrary(self.models_dir())
+
+    def require_key(self) -> str | None:
+        if not self.key():
+            self.win.open_settings(page="Meshy")
+        return self.key() or None
+
+    # ---------------- modes
+    def kind(self) -> str:
+        return self.mode.currentData()
+
+    def on_mode(self):
+        k = self.kind()
+        self.cfg.set("meshy_mode", k)
+        group = "retexture" if k == "retexture" else "gen"
+        if getattr(self, "_tex_group", None) != group:
+            store = self.__dict__.setdefault("_tex_texts", {})
+            if getattr(self, "_tex_group", None):
+                store[self._tex_group] = self.tex_prompt.text()
+            self.tex_prompt.setText(store.get(group, ""))
+            self._tex_group = group
+        gen = k in ("image", "multi", "text")
+        self.slot_row.setVisible(k == "image")
+        self.multi_row.setVisible(k == "multi")
+        self.prompt.setVisible(k in ("text", "motion"))
+        self.prompt.setPlaceholderText(
+            "Describe the motion, e.g. “a cheerful wave, then a little bow”" if k == "motion" else
+            "Describe the object, e.g. “a brass desk lamp shaped like a goose, 1950s atomic style”")
+        self.source_label.setVisible(k in ("retexture", "remesh", "rig", "animate") or k == "motion")
+        self.gen_box.setVisible(gen or k == "remesh")
+        for w in (self.ai_model, self.remesh_cb, self.geo_res, self.pose, self.low_poly, self.enhance):
+            row_visible(w, gen)
+        row_visible(self.low_poly, k == "text")
+        row_visible(self.enhance, k in ("image", "multi"))
+        self.tex_box.setVisible(gen or k == "retexture")
+        row_visible(self.texture, gen)
+        row_visible(self.tex_model, k in ("text", "multi", "retexture"))
+        row_visible(self.orig_uv, k == "retexture")
+        self.tex_prompt.setPlaceholderText(
+            "describe the new look, e.g. “rusty sci-fi armour with glowing blue seams”" if k == "retexture"
+            else "optional — describe the surface, e.g. “weathered red paint, chrome trim”")
+        self.rig_box.setVisible(k == "rig")
+        self.anim_box.setVisible(k == "animate")
+        self.motion_box.setVisible(k == "motion")
+        self.out_box.setVisible(k not in ("motion",))
+        self.ai_model.blockSignals(True)
+        self.ai_model.clear()
+        self.ai_model.addItems(MESHY_MODELS_TEXT if k == "text" else MESHY_MODELS_IMAGE)
+        self.ai_model.blockSignals(False)
+        self.tex_model.blockSignals(True)
+        self.tex_model.clear()
+        self.tex_model.addItems(MESHY_RETEXTURE_MODELS if k == "retexture" else MESHY_TEXTURE_MODELS)
+        self.tex_model.blockSignals(False)
+        self.go_btn.setText({"image": "Make 3D model", "multi": "Make 3D model", "text": "Make 3D model",
+                             "retexture": "Retexture", "remesh": "Remesh", "rig": "Rig it",
+                             "animate": "Animate", "motion": "Make motion"}[k])
+        if k == "animate" and not self.anim_lib and not self._anim_loading:
+            self.load_anims()
+        self.update_source()
+        self.update_cost()
+
+    def update_source(self):
+        k = self.kind()
+        e = self.current
+        if k not in ("retexture", "remesh", "rig", "animate", "motion"):
+            return
+        if not e:
+            msg = "Pick a model in “Your models” on the right first."
+        else:
+            msg = f"Using: <b>{html.escape(e.get('title', 'model'))}</b>"
+            if k == "animate" and e.get("kind") != "rig":
+                msg += " — <span style='color:%s'>animations need a rigged character (use “Rig a character” first).</span>" % T["bad"]
+            elif k == "animate" and not ModelLibrary.task_alive(e):
+                msg += " — <span style='color:%s'>its Meshy task has expired (3 days); rig it again.</span>" % T["bad"]
+            elif k == "motion":
+                msg = ("The motion will be saved on its own." if not self.motion_apply.isChecked() or not e or e.get("kind") != "rig"
+                       else msg + " (rigged — the motion will be applied to it)")
+        if k == "motion" and (not e or e.get("kind") != "rig"):
+            msg = "Pick a rigged character on the right to apply the motion to it, or untick “Apply it”."
+        self.source_label.setText(msg)
+
+    # ---------------- cost / balance
+    def options(self) -> dict:
+        return {"ai_model": self.ai_model.currentText(), "should_texture": self.texture.isChecked(),
+                "texture_resolution": self.tex_res.currentData(), "geometry_resolution": self.geo_res.currentData(),
+                "add_low_poly": self.low_poly.isChecked() and self.kind() == "text",
+                "action_ids": [i.data(Qt.UserRole) for i in self.anim_list.selectedItems()],
+                "mode": self.motion_mode.currentData()}
+
+    def update_cost(self, *_):
+        k = self.kind()
+        c = meshy_cost(k, self.options())
+        if k == "motion" and self.motion_apply.isChecked():
+            c += 3
+        self.cost.setText(f"≈ {c} Meshy credits")
+        self.update_source()
+
+    def refresh_balance(self, quiet=False):
+        if not self.key():
+            self.credits.setText("no Meshy key")
+            return
+
+        def ok(b):
+            total = b.get("balance")
+            if total is None:
+                total = (b.get("monthly_credits") or 0) + (b.get("permanent_credits") or 0)
+            self.credits.setText(f"{int(total):,} credits")
+        self.win._run(meshy_balance, self.key(), on_ok=ok,
+                      on_err=(lambda m: self.credits.setText("credits: ?")) if quiet else
+                      (lambda m: self.win.error("Meshy", m)))
+
+    # ---------------- animation library
+    def load_anims(self):
+        if not self.key():
+            return
+        self._anim_loading = True
+        self.anim_list.clear()
+        self.anim_list.addItem("Loading Meshy's animation library…")
+
+        def ok(items):
+            self._anim_loading = False
+            self.anim_lib = items
+            cats = sorted({str(a.get("category") or "") for a in items if a.get("category")})
+            self.anim_cat.blockSignals(True)
+            self.anim_cat.clear()
+            self.anim_cat.addItem("All", "")
+            for c in cats:
+                self.anim_cat.addItem(c, c)
+            self.anim_cat.blockSignals(False)
+            self.fill_anims()
+
+        def err(m):
+            self._anim_loading = False
+            self.anim_list.clear()
+            self.anim_list.addItem(f"Couldn't load animations: {m}")
+        self.win._run(meshy_animation_library, self.key(), on_ok=ok, on_err=err)
+
+    def fill_anims(self, *_):
+        chosen = {i.data(Qt.UserRole) for i in self.anim_list.selectedItems()}
+        q = self.anim_search.text().strip().lower()
+        cat = self.anim_cat.currentData() or ""
+        rig = (self.current or {}).get("animation_type", "")
+        self.anim_list.blockSignals(True)
+        self.anim_list.clear()
+        for a in self.anim_lib:
+            name = str(a.get("name") or a.get("key") or a.get("action_id"))
+            if q and q not in name.lower() and q not in str(a.get("sub_category", "")).lower():
+                continue
+            if cat and a.get("category") != cat:
+                continue
+            if rig and a.get("rig_type") and str(a["rig_type"]).lower() != rig:
+                continue
+            sub = a.get("sub_category") or a.get("category") or ""
+            it = QListWidgetItem(f"{name}" + (f"   ·  {sub}" if sub else ""))
+            it.setData(Qt.UserRole, a.get("action_id"))
+            it.setToolTip(f"{a.get('category', '')} / {a.get('sub_category', '')}")
+            self.anim_list.addItem(it)
+            if a.get("action_id") in chosen:
+                it.setSelected(True)
+        self.anim_list.blockSignals(False)
+        self.on_anim_pick()
+
+    def on_anim_pick(self):
+        sel = self.anim_list.selectedItems()
+        if len(sel) > 10:
+            for it in sel[10:]:
+                it.setSelected(False)
+            self.win.flash("Meshy joins at most 10 animations per file.")
+        self.update_cost()
+
+    # ---------------- inputs from elsewhere
+    def set_image(self, data: bytes, title=""):
+        self.mode.setCurrentIndex(0)
+        self.slot.set_data(data)
+        if title:
+            self.title.setText(title)
+
+    def set_views(self, images: list[bytes], title=""):
+        self.mode.setCurrentIndex(1)
+        for s, d in zip(self.multi, images[:4] + [None] * (4 - min(4, len(images)))):
+            s.set_data(d)
+        if title:
+            self.title.setText(title)
+
+    # ---------------- build requests
+    def formats(self) -> list[str]:
+        return [f for f, cb in self.fmt_checks.items() if cb.isChecked()]
+
+    def _source_ref(self, body: dict, allow_url=True):
+        """input_task_id while the task lives on Meshy, else upload the local GLB as a data URI."""
+        e = self.current
+        if not e:
+            raise ApiError("Pick a model in “Your models” first.")
+        if ModelLibrary.task_alive(e) and e.get("kind") not in ("motion", "imported"):
+            body["input_task_id"] = e["task_id"]
+            return
+        glb = Path(e["dir"]) / "model.glb"
+        if not allow_url or not glb.is_file():
+            raise ApiError("That model's Meshy task has expired, so it can't be used for this.")
+        data = glb.read_bytes()
+        if len(data) > 30 * 1024 * 1024:
+            raise ApiError("That model is too big to upload again (over 30 MB).")
+        body["model_url"] = data_uri(data, "model/gltf-binary")
+
+    def build(self) -> tuple[str, dict, str, dict]:
+        k = self.kind()
+        o = self.options()
+        fm = [f for f in self.formats() if f in MESHY_FORMATS]
+        title = self.title.text().strip()
+        extra = {}
+        body: dict = {}
+        if k in ("image", "multi", "text"):
+            body.update({"ai_model": o["ai_model"], "topology": self.topology.currentData(),
+                         "target_polycount": self.polycount.value(), "should_remesh": self.remesh_cb.isChecked(),
+                         "should_texture": o["should_texture"], "target_formats": fm})
+            if o["geometry_resolution"] != "standard":
+                body["geometry_resolution"] = o["geometry_resolution"]
+            if self.pose.currentData():
+                body["pose_mode"] = self.pose.currentData()
+            if o["should_texture"]:
+                body.update({"enable_pbr": self.pbr.isChecked(), "texture_resolution": o["texture_resolution"]})
+                if self.tex_prompt.text().strip():
+                    body["texture_prompt"] = self.tex_prompt.text().strip()[:800]
+                elif self.tex_image.data:
+                    body["texture_image_url"] = image_data_uri(self.tex_image.data)
+                if k in ("text", "multi"):
+                    body["texture_model"] = self.tex_model.currentText()
+            if k == "image":
+                if not self.slot.data:
+                    raise ApiError("Add an image first (click the box, drop a file, or send one from the Images tab).")
+                body["image_url"] = image_data_uri(self.slot.data)
+                body["image_enhancement"] = self.enhance.isChecked()
+                body["remove_lighting"] = self.no_light.isChecked()
+                title = title or "Image to 3D"
+            elif k == "multi":
+                views = [s.data for s in self.multi if s.data]
+                if not views:
+                    raise ApiError("Add at least one view (the first box is the front).")
+                body["image_urls"] = [image_data_uri(d) for d in views]
+                body["image_enhancement"] = self.enhance.isChecked()
+                body["remove_lighting"] = self.no_light.isChecked()
+                title = title or "Multi-view 3D"
+            else:
+                prompt = self.prompt.toPlainText().strip()
+                if not prompt:
+                    raise ApiError("Describe what to make first.")
+                body["prompt"] = prompt[:800]
+                if o["add_low_poly"]:
+                    body["add_low_poly"] = True
+                title = title or prompt[:40]
+        elif k == "retexture":
+            self._source_ref(body)
+            style = self.tex_prompt.text().strip()
+            if style:
+                body["text_style_prompt"] = style[:800]
+            elif self.tex_image.data:
+                body["image_style_url"] = image_data_uri(self.tex_image.data)
+            else:
+                raise ApiError("Describe the new look (texture prompt) or add a style image.")
+            body.update({"ai_model": self.tex_model.currentText(), "enable_original_uv": self.orig_uv.isChecked(),
+                         "enable_pbr": self.pbr.isChecked(), "texture_resolution": o["texture_resolution"],
+                         "remove_lighting": self.no_light.isChecked(), "target_formats": fm})
+            title = title or f"{self.current.get('title', 'model')} (retextured)"
+        elif k == "remesh":
+            self._source_ref(body)
+            body.update({"target_formats": self.formats(), "topology": self.topology.currentData(),
+                         "target_polycount": self.polycount.value()})
+            title = title or f"{self.current.get('title', 'model')} (remeshed)"
+        elif k == "rig":
+            self._source_ref(body)
+            body.update({"animation_type": self.rig_type.currentData(), "height_meters": self.rig_height.value(),
+                         "skeleton_template": self.skeleton.currentData(), "include_fingers": self.fingers.isChecked()})
+            extra["animation_type"] = self.rig_type.currentData()
+            title = title or f"{self.current.get('title', 'model')} (rigged)"
+        elif k == "animate":
+            e = self.current
+            if not e or e.get("kind") != "rig":
+                raise ApiError("Pick a rigged character first (make one with “Rig a character”).")
+            if not ModelLibrary.task_alive(e):
+                raise ApiError("That rig's Meshy task has expired (3 days). Rig the model again, then animate.")
+            ids = o["action_ids"]
+            if not ids:
+                raise ApiError("Pick at least one animation from the list.")
+            body["rig_task_id"] = e["task_id"]
+            if len(ids) == 1:
+                body["action_id"] = ids[0]
+            else:
+                body["action_ids"] = ids
+            if self.fps.currentData():
+                body["post_process"] = {"operation_type": "change_fps", "fps": self.fps.currentData()}
+            elif self.usdz.isChecked():
+                body["post_process"] = {"operation_type": "fbx2usdz"}
+            names = [i.text().split("   ·")[0] for i in self.anim_list.selectedItems()]
+            extra.update({"animation_type": e.get("animation_type", ""), "rig_task_id": e["task_id"]})
+            title = title or f"{e.get('title', 'model')} – {', '.join(names)[:40]}"
+        elif k == "motion":
+            prompt = self.prompt.toPlainText().strip()
+            if not prompt:
+                raise ApiError("Describe the motion first.")
+            body = {"prompt": prompt[:400], "mode": self.motion_mode.currentData(),
+                    "duration": round(self.motion_len.value() * 2) / 2}
+            if self.motion_apply.isChecked():
+                e = self.current
+                if not e or e.get("kind") != "rig":
+                    raise ApiError("Pick a rigged character to apply the motion to, or untick “Apply it”.")
+                if e.get("animation_type", "biped") != "biped":
+                    raise ApiError("Meshy applies text motions to biped (humanoid) rigs only.")
+                if not ModelLibrary.task_alive(e):
+                    raise ApiError("That rig's Meshy task has expired (3 days). Rig the model again first.")
+                extra["apply_to"] = e["task_id"]
+                extra["apply_title"] = e.get("title", "model")
+            title = title or f"Motion – {prompt[:36]}"
+        return k, body, title, extra
+
+    # ---------------- run
+    def start(self):
+        if not self.require_key():
+            return
+        try:
+            kind, body, title, extra = self.build()
+        except ApiError as e:
+            self.win.error("Meshy", str(e))
+            return
+        self.cfg.set("meshy_formats", self.formats())
+        self.cfg.set("meshy_polycount", self.polycount.value())
+        self.cfg.save()
+        self.launch(kind, body, title, extra)
+        self.title.clear()
+
+    def launch(self, kind, body, title, extra, task_id=None):
+        apply_to = extra.pop("apply_to", None) if extra else None
+        apply_title = extra.pop("apply_title", "") if extra else ""
+        w = MeshyWorker(kind, body, self.key(), self.library(), title, self.formats(), extra, task_id)
+        job = {"worker": w, "kind": kind, "title": title, "task_id": task_id, "started": time.monotonic(),
+               "item": QListWidgetItem(f"{MESHY_KIND_NAMES[kind]}: {title} — starting…"),
+               "extra": extra, "apply_to": apply_to, "apply_title": apply_title}
+        self.jobs.append(job)
+        self.jobs_list.addItem(job["item"])
+        self.jobs_list.show()
+        w.update.connect(lambda t, j=job: self.on_update(j, t))
+        w.done.connect(lambda e, j=job: self.on_done(j, e))
+        w.failed.connect(lambda m, j=job: self.on_failed(j, m))
+        w.finished.connect(lambda j=job: self.finish_job(j))
+        self.win.busy("meshy", True)
+        self.win.status(f"Meshy: {MESHY_KIND_NAMES[kind]} started…")
+        w.start()
+
+    def on_update(self, job, task):
+        if task.get("id") and not job["task_id"]:
+            job["task_id"] = task["id"]
+            pend = self.cfg.get("meshy_pending", [])
+            pend.append({"kind": job["kind"], "task_id": task["id"], "title": job["title"],
+                         "extra": job["extra"], "apply_to": job["apply_to"], "apply_title": job["apply_title"],
+                         "formats": self.formats(), "at": time.time()})
+            self.cfg.set("meshy_pending", pend)
+            self.cfg.save()
+        st = str(task.get("status", "")).replace("_", " ").lower()
+        pct = task.get("progress")
+        secs = int(time.monotonic() - job["started"])
+        job["item"].setText(f"{MESHY_KIND_NAMES[job['kind']]}: {job['title']} — {st}"
+                            + (f" {pct}%" if pct not in (None, "") else "") + f" · {ImageTab.fmt_secs(secs)}")
+
+    def _drop_pending(self, task_id):
+        pend = [p for p in self.cfg.get("meshy_pending", []) if p.get("task_id") != task_id]
+        self.cfg.set("meshy_pending", pend)
+        self.cfg.save()
+
+    def on_done(self, job, entry):
+        self._drop_pending(job["task_id"])
+        self.win.mascot("done")
+        credits = f" ({entry['credits']} credits)" if entry.get("credits") else ""
+        self.win.flash(f"Meshy: “{entry['title']}” is ready{credits}.")
+        self.reload_library(select=entry["dir"])
+        self.refresh_balance(quiet=True)
+        if job["kind"] == "motion" and job.get("apply_to"):
+            body = {"rig_task_id": job["apply_to"], "motion_task_id": entry["task_id"]}
+            self.launch("animate", body, f"{job['apply_title']} – {job['title'].replace('Motion – ', '')}",
+                        {"rig_task_id": job["apply_to"], "animation_type": "biped"})
+
+    def on_failed(self, job, msg):
+        if not msg.startswith("Stopped"):
+            self._drop_pending(job["task_id"])
+            self.win.mascot("error", 8)
+            self.win.error("Meshy", f"{MESHY_KIND_NAMES[job['kind']]} “{job['title']}” failed:\n{msg}")
+        else:
+            self.win.flash(msg)
+
+    def finish_job(self, job):
+        if job in self.jobs:
+            self.jobs.remove(job)
+            self.jobs_list.takeItem(self.jobs_list.row(job["item"]))
+        self.jobs_list.setVisible(bool(self.jobs))
+        if not self.jobs:
+            self.win.busy("meshy", False)
+
+    def job_menu(self, pos):
+        it = self.jobs_list.itemAt(pos)
+        job = next((j for j in self.jobs if j["item"] is it), None)
+        if not job:
+            return
+        m = QMenu(self)
+        m.addAction("Stop watching (keeps running on Meshy; picked up again next start)",
+                    lambda: setattr(job["worker"], "stop", True))
+
+        def cancel():
+            job["worker"].stop = True
+            if job["task_id"]:
+                self._drop_pending(job["task_id"])
+                self.win._run(meshy_delete, job["kind"], job["task_id"], self.key(),
+                              on_err=lambda msg: self.win.flash(f"Meshy wouldn't delete it: {msg}"))
+        m.addAction("Cancel and delete on Meshy", cancel)
+        m.exec(self.jobs_list.mapToGlobal(pos))
+
+    def resume_pending(self):
+        """Tasks still running when Gerät closed: keep waiting for them."""
+        if not self.key():
+            return
+        keep = []
+        for p in self.cfg.get("meshy_pending", []):
+            if time.time() - p.get("at", 0) > 3 * 86400:
+                continue
+            keep.append(p)
+            if any(j["task_id"] == p["task_id"] for j in self.jobs):
+                continue
+            extra = dict(p.get("extra") or {})
+            if p.get("apply_to"):
+                extra.update({"apply_to": p["apply_to"], "apply_title": p.get("apply_title", "")})
+            self.launch(p["kind"], {}, p["title"], extra, task_id=p["task_id"])
+        self.cfg.set("meshy_pending", keep)
+
+    # ---------------- library
+    def reload_library(self, select: str | None = None):
+        cur = select or (self.current or {}).get("dir")
+        self.library_list.blockSignals(True)
+        self.library_list.clear()
+        for e in self.library().entries():
+            it = QListWidgetItem(e.get("title", "model"))
+            thumb = Path(e["dir"]) / "thumbnail.png"
+            pm = QPixmap(str(thumb)) if thumb.is_file() else QPixmap()
+            if pm.isNull():
+                pm = goose_pixmap("idle", 96, bg=T["bg"])
+            it.setIcon(QIcon(pm.scaled(96, 96, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
+            tip = f"{MESHY_KIND_NAMES.get(e.get('kind'), 'Imported')} · {time.strftime('%d %b %Y %H:%M', time.localtime(e.get('created', 0)))}"
+            if e.get("credits"):
+                tip += f" · {e['credits']} credits"
+            if e.get("kind") == "rig":
+                tip += f"\nRigged ({e.get('animation_type', 'biped')})"
+            tip += "\nMeshy task still live (can be chained)" if ModelLibrary.task_alive(e) else ""
+            it.setToolTip(tip)
+            it.setData(Qt.UserRole, e)
+            self.library_list.addItem(it)
+            if cur and e["dir"] == cur:
+                self.library_list.setCurrentItem(it)
+        self.library_list.blockSignals(False)
+        self.show_selected()
+
+    def show_selected(self):
+        it = self.library_list.currentItem()
+        e = it.data(Qt.UserRole) if it else None
+        self.current = e
+        if not e:
+            self.viewer.set_model(None)
+            self.model_info.setText("")
+            self.update_source()
+            return
+        d = Path(e["dir"])
+        glb = d / "model.glb"
+        if not glb.is_file():
+            glbs = sorted(d.glob("*.glb"))
+            glb = glbs[0] if glbs else None
+        if glb:
+            data = glb.read_bytes()
+            self.viewer.set_model(data)
+            info = f"{e.get('title', '')} · " + (f"{len(data) / 1048576:.1f} MB" if len(data) > 1048576
+                                                    else f"{max(1, len(data) // 1024)} KB")
+            if self.viewer._pending is not None:
+                tris = sum(len(p["idx"]) // 3 for p in self.viewer._pending.prims)
+                info += f" · {tris:,} triangles"
+            self.model_info.setText(info)
+        else:
+            self.viewer.set_model(None)
+            self.viewer.message = ("This one has no GLB to preview (" + ", ".join(e.get("files", [])) +
+                                   "). Right-click → Open folder.")
+            self.viewer.update()
+            self.model_info.setText(e.get("title", ""))
+        self.update_source()
+        if self.kind() == "animate":
+            self.fill_anims()
+
+    def on_clips(self, names):
+        self.clip.blockSignals(True)
+        self.clip.clear()
+        self.clip.addItems(names)
+        self.clip.blockSignals(False)
+        self.clip.setVisible(bool(names))
+        self.play.setVisible(bool(names))
+        self.play.setText("Pause")
+        self.viewer.playing = True
+
+    def toggle_play(self):
+        on = not self.viewer.playing
+        self.viewer.set_playing(on)
+        self.play.setText("Pause" if on else "Play")
+
+    def library_menu(self, pos):
+        it = self.library_list.itemAt(pos)
+        if it is None:
+            return
+        self.library_list.setCurrentItem(it)
+        e = it.data(Qt.UserRole)
+        m = QMenu(self)
+        for key, label in (("retexture", "Retexture…"), ("remesh", "Remesh / convert…"), ("rig", "Rig…")):
+            m.addAction(label, lambda k=key: self.mode.setCurrentIndex([x for x, _ in self.MODES].index(k)))
+        if e.get("kind") == "rig":
+            m.addAction("Animate…", lambda: self.mode.setCurrentIndex(6))
+            m.addAction("Text → motion…", lambda: self.mode.setCurrentIndex(7))
+        m.addSeparator()
+        m.addAction("Save a copy as…", lambda: self.export(e))
+        m.addAction("Open folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(e["dir"])))
+        m.addAction("Rename…", lambda: self.rename(e))
+        self.win.add_phone_menu(m, lambda: [str(Path(e["dir"]) / f) for f in e.get("files", [])
+                                            if not f.startswith("texture_") and f != "thumbnail.png"])
+        m.addSeparator()
+        m.addAction("Delete from library", lambda: self.delete(e))
+        m.exec(self.library_list.mapToGlobal(pos))
+
+    def export(self, e):
+        files = [f for f in e.get("files", []) if not f.startswith("texture_") and f != "thumbnail.png"]
+        if not files:
+            return
+        first = "model.glb" if "model.glb" in files else files[0]
+        filt = ";;".join(f"{f.rsplit('.', 1)[-1].upper()} (*.{f.rsplit('.', 1)[-1]})" for f in files)
+        fn, chosen = QFileDialog.getSaveFileName(self, "Save model", str(Path.home() / f"{safe_name(e['title'])}.{first.rsplit('.', 1)[-1]}"), filt)
+        if not fn:
+            return
+        ext = Path(fn).suffix.lstrip(".").lower() or first.rsplit(".", 1)[-1]
+        src = next((f for f in files if f.endswith("." + ext)), first)
+        shutil.copy2(Path(e["dir"]) / src, fn)
+        if ext == "obj" and "model.mtl" in e.get("files", []):
+            shutil.copy2(Path(e["dir"]) / "model.mtl", Path(fn).with_suffix(".mtl"))
+        self.win.flash(f"Saved {Path(fn).name}.")
+
+    def rename(self, e):
+        from PySide6.QtWidgets import QInputDialog
+        name, ok = QInputDialog.getText(self, "Rename", "Name", text=e.get("title", ""))
+        if ok and name.strip():
+            ModelLibrary.update(e, title=name.strip())
+            self.reload_library(select=e["dir"])
+
+    def delete(self, e):
+        if QMessageBox.question(self, "Delete model", f"Delete “{e.get('title')}” and its files from your library?") \
+                != QMessageBox.Yes:
+            return
+        try:
+            ModelLibrary.remove(e)
+        except OSError as err:
+            self.win.error("Delete", str(err))
+        self.current = None
+        self.reload_library()
+
+    def import_model(self):
+        fn, _ = QFileDialog.getOpenFileName(self, "Open a 3D model", str(Path.home()), "glTF models (*.glb *.gltf)")
+        if not fn:
+            return
+        data = Path(fn).read_bytes()
+        try:
+            GltfScene(data)
+        except Exception as e:  # noqa: BLE001
+            self.win.error("Open model", f"Couldn't read that model: {e}")
+            return
+        entry = self.library().save("imported", {}, Path(fn).stem, {"model.glb": data}, {"expires": 0})
+        self.reload_library(select=entry["dir"])
+
+    def open_folder(self):
+        d = self.models_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(d)))
+
+
+def row_visible(widget, on: bool):
+    """Show/hide a QFormLayout row (field and its label)."""
+    widget.setVisible(on)
+    p = widget.parentWidget()
+    lay = p.layout() if p else None
+    if isinstance(lay, QFormLayout):
+        lab = lay.labelForField(widget)
+        if lab:
+            lab.setVisible(on)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, cfg: Config):
         super().__init__()
@@ -6243,15 +8242,17 @@ class MainWindow(QMainWindow):
         self.story_tab = StoryTab(self)
         self.chat_tab = ChatTab(self)
         self.stitch_tab = StitchTab(self)
+        self.threed_tab = ThreeDTab(self)
         self.tabs.addTab(self.image_tab, "")
         self.tabs.addTab(self.story_tab, "")
         self.tabs.addTab(self.chat_tab, "")
         self.tabs.addTab(self.stitch_tab, "")
+        self.tabs.addTab(self.threed_tab, "")
         self.tabs.setCurrentIndex(cfg.get("tab", 0))
         self.setCentralWidget(self.tabs)
         self.tabs.currentChanged.connect(
             lambda _i: [c.hide() for c in self.findChildren(TagCompleter)])
-        for i, key in enumerate(("F1", "F2", "F3", "F4")):
+        for i, key in enumerate(("F1", "F2", "F3", "F4", "F5")):
             QShortcut(QKeySequence(key), self, activated=lambda i=i: self.tabs.setCurrentIndex(i))
 
         # status bar: our own label (so the blinking cursor can sit right after the text)
@@ -6305,6 +8306,8 @@ class MainWindow(QMainWindow):
     def _after_boot(self):
         QTimer.singleShot(1200, self.updates.startup)
         QTimer.singleShot(400, lambda: self.image_tab.refresh_local(quiet=True))
+        if self.cfg.get("meshy_key"):
+            QTimer.singleShot(700, lambda: self.threed_tab.refresh_balance(quiet=True))
         if self.cfg.get("token"):
             QTimer.singleShot(200, lambda: self.refresh_account(quiet=True))
         else:
@@ -6322,11 +8325,11 @@ class MainWindow(QMainWindow):
     def on_theme_changed(self):
         retro = T["retro"]
         st = T.get("style")
-        names = (["[F1] IMAGES", "[F2] STORY", "[F3] CHAT", "[F4] STITCH"] if retro
-                 else ["★ IMAGES", "★ STORY", "★ CHAT", "★ STITCH"] if st == "soviet"
-                 else [fullwidth(x) for x in ("IMAGES", "STORY", "CHAT", "STITCH")] if st == "vapor"
-                 else ["images", "story", "chat", "stitch"] if st == "metro"
-                 else ["🎨  Images", "📖  Story", "💬  Chat", "🧵  Stitch"])
+        names = (["[F1] IMAGES", "[F2] STORY", "[F3] CHAT", "[F4] STITCH", "[F5] 3D"] if retro
+                 else ["★ IMAGES", "★ STORY", "★ CHAT", "★ STITCH", "★ 3D"] if st == "soviet"
+                 else [fullwidth(x) for x in ("IMAGES", "STORY", "CHAT", "STITCH", "3D")] if st == "vapor"
+                 else ["images", "story", "chat", "stitch", "3d"] if st == "metro"
+                 else ["🎨  Images", "📖  Story", "💬  Chat", "🧵  Stitch", "🧊  3D"])
         for i, n in enumerate(names):
             self.tabs.setTabText(i, n)
         for lab in self.findChildren(QLabel):
@@ -6492,8 +8495,8 @@ class MainWindow(QMainWindow):
                   on_err=lambda m: self.error("Couldn't load text models", m))
 
     # ---- dialogs
-    def open_settings(self, focus_deviantart=False):
-        dlg = SettingsDialog(self, focus_deviantart=focus_deviantart)
+    def open_settings(self, focus_deviantart=False, page=""):
+        dlg = SettingsDialog(self, focus_deviantart=focus_deviantart, page=page)
         if dlg.exec():
             self.refresh_account(quiet=True)
             self.chat_tab.render()
