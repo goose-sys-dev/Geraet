@@ -33,6 +33,9 @@ class AppState private constructor() {
     val da by lazy { DaAccount(this) }
     val updater by lazy { Updater(this) }
     val local by lazy { LocalEngine(this) }
+    val meshy by lazy { MeshyState(this) }
+    /** Another screen asks to switch tabs (e.g. Images → 3D). */
+    var goTo by mutableStateOf<Screen?>(null)
 
     init { Refs.cacheDir = platform.cacheDir.trimEnd('/') + "/vibes" }
     var daUpload by mutableStateOf<DaUploadRequest?>(null)

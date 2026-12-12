@@ -475,6 +475,17 @@ private fun ResultPanel(app: AppState, s: ImagesState) {
                     if (b != null && b.images.size > 1) DropdownMenuItem({ Text("Send whole batch to Stitch", color = p.text) }, {
                         b.images.forEach { app.stitch.add(it.bytes, "seed ${it.seed}") }
                         app.flash("Added ${b.images.size} images to Stitch."); menu = false })
+                    DropdownMenuItem({ Text("Make 3D model (Meshy)…", color = p.text) }, {
+                        menu = false
+                        app.meshy.sendImage(im.bytes, s.prompt.text.replace(",", " ").split(" ").filter { it.isNotBlank() }.take(5).joinToString(" "))
+                        app.goTo = Screen.THREE_D })
+                    if (b != null && b.images.size > 1) DropdownMenuItem({ Text("Make 3D model from the batch as views", color = p.text) }, {
+                        menu = false
+                        val first = b.images.getOrNull(b.selected) ?: b.images[0]
+                        app.meshy.sendViews(listOf(first.bytes) + b.images.filter { it !== first }.map { it.bytes },
+                            s.prompt.text.replace(",", " ").split(" ").filter { it.isNotBlank() }.take(5).joinToString(" "))
+                        app.flash("The image you were looking at is the front view.")
+                        app.goTo = Screen.THREE_D })
                     DropdownMenuItem({ Text("Upload to DeviantArt…", color = p.text) }, {
                         val tags = s.prompt.text.split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() && "::" !in it }
                             .take(8).map { it.replace(' ', '_') } + listOf("novelai", "aiart")

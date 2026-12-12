@@ -116,6 +116,41 @@ class AndroidPlatform private constructor(val ctx: Context) : Platform {
         return "Downloaded — Android will ask you to confirm the update."
     }
 
+    override val modelsDir: String = File(ctx.filesDir, "3D").absolutePath
+    override val modelsName = "Download/Gerät"
+
+    override fun shareFiles(paths: List<String>, toPc: Boolean): Boolean {
+        if (paths.isEmpty()) return false
+        val uris = paths.map { FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", File(it)) }
+        val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+                   else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        send.type = if (paths.all { it.endsWith(".glb") }) "model/gltf-binary" else "application/octet-stream"
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (toPc) {
+            val kde = Intent(send).setPackage(KDE_CONNECT)
+            if (kde.resolveActivity(ctx.packageManager) != null) { ctx.startActivity(kde); return true }
+        }
+        ctx.startActivity(Intent.createChooser(send, if (toPc) "Send to PC" else "Share model").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return !toPc
+    }
+
+    override suspend fun saveCopy(path: String, name: String): String? = withContext(Dispatchers.IO) {
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, if (name.endsWith(".glb")) "model/gltf-binary" else "application/octet-stream")
+            put(MediaStore.Downloads.RELATIVE_PATH, "Download/Gerät")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val resolver = ctx.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return@withContext null
+        try {
+            resolver.openOutputStream(uri)?.use { out -> File(path).inputStream().use { it.copyTo(out) } }
+            values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            uri.toString()
+        } catch (e: Exception) { resolver.delete(uri, null, null); null }
+    }
+
     fun read(uri: Uri): ByteArray =
         ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw ApiError("Couldn't read that file.")
 
@@ -159,6 +194,18 @@ actual fun rememberTextOpener(onOpened: (String) -> Unit): () -> Unit {
         }
     }
     return { l.launch(arrayOf("text/*")) }
+}
+
+@Composable
+actual fun rememberFileOpener(onOpened: (PickedFile) -> Unit): () -> Unit {
+    val scope = rememberCoroutineScope()
+    val l = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try { onOpened(withContext(Dispatchers.IO) { PickedFile(AndroidPlatform.current.read(uri), uri.lastPathSegment?.substringAfterLast('/') ?: "model.glb") }) }
+            catch (e: Exception) { AppState.get().error("Couldn't open", errText(e)) }
+        }
+    }
+    return { l.launch(arrayOf("model/gltf-binary", "model/gltf+json", "application/octet-stream", "*/*")) }
 }
 
 @Composable

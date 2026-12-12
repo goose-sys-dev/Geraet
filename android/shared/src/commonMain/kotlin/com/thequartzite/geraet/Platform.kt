@@ -39,6 +39,15 @@ interface Platform {
     fun closeAuthPage()
     /** Installs (Android) or hands over (iPad: share sheet → SideStore) a downloaded update. */
     fun installUpdate(path: String): String?
+
+    /** Where Meshy 3D models are kept (a folder per model). */
+    val modelsDir: String
+    /** Where "Save a copy" puts model files, for messages. */
+    val modelsName: String
+    /** Shares files (3D models); toPc tries KDE Connect first on Android. Returns false if KDE Connect is missing. */
+    fun shareFiles(paths: List<String>, toPc: Boolean = false): Boolean
+    /** Copies a file somewhere the user can find it (Downloads on Android; the share sheet's Save to Files on iPad). */
+    suspend fun saveCopy(path: String, name: String): String?
 }
 
 lateinit var platform: Platform
@@ -48,6 +57,8 @@ class PickedFile(val bytes: ByteArray, val name: String)
 
 /** Returns a function that opens the photo picker. */
 @Composable expect fun rememberImagePicker(multiple: Boolean, onPicked: (List<PickedFile>) -> Unit): () -> Unit
+/** Returns a function that opens any file (3D models). */
+@Composable expect fun rememberFileOpener(onOpened: (PickedFile) -> Unit): () -> Unit
 /** Returns a function that opens a text file. */
 @Composable expect fun rememberTextOpener(onOpened: (String) -> Unit): () -> Unit
 /** Returns a function that saves text to a file the user picks. */

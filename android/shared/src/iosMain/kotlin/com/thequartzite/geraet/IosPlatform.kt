@@ -54,6 +54,7 @@ import platform.UIKit.UIImage
 import platform.UIKit.UIImagePNGRepresentation
 import platform.UIKit.UIViewController
 import platform.UIKit.popoverPresentationController
+import platform.UniformTypeIdentifiers.UTTypeData
 import platform.UniformTypeIdentifiers.UTTypePlainText
 import platform.UniformTypeIdentifiers.UTTypeText
 import platform.darwin.NSObject
@@ -162,6 +163,21 @@ class IosPlatform private constructor() : Platform {
         onMain { authPage?.dismissViewControllerAnimated(true, completion = null); authPage = null }
     }
 
+    override val modelsDir: String = "$docs/NovelAI/3D"
+    override val modelsName = "Files → Gerät → NovelAI → 3D"
+
+    override fun shareFiles(paths: List<String>, toPc: Boolean): Boolean { share(paths, "Share model"); return true }
+
+    override suspend fun saveCopy(path: String, name: String): String? {
+        onMain {
+            val tmp = NSTemporaryDirectory() + name
+            NSFileManager.defaultManager.removeItemAtPath(tmp, error = null)
+            NSFileManager.defaultManager.copyItemAtPath(path, toPath = tmp, error = null)
+            present(UIDocumentPickerViewController(forExportingURLs = listOf(NSURL.fileURLWithPath(tmp)), asCopy = true))
+        }
+        return path
+    }
+
     override fun installUpdate(path: String): String? {
         share(listOf(path), "Install update")
         return "Pick SideStore in the share sheet to install the update (your settings stay)."
@@ -239,6 +255,31 @@ actual fun rememberTextOpener(onOpened: (String) -> Unit): () -> Unit {
                     val text = NSData.dataWithContentsOfURL(url)?.toByteArray()?.decodeToString()
                     if (scoped) url.stopAccessingSecurityScopedResource()
                     if (text != null) cb.value(text) else AppState.get().error("Couldn't open", "That file couldn't be read.")
+                }
+                override fun documentPickerWasCancelled(controller: UIDocumentPickerViewController) { keepAlive.remove(this) }
+            }
+            keepAlive += delegate
+            picker.delegate = delegate
+            present(picker)
+        }
+    }
+}
+
+@Composable
+actual fun rememberFileOpener(onOpened: (PickedFile) -> Unit): () -> Unit {
+    val cb = rememberUpdatedState(onOpened)
+    return remember {
+        {
+            val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeData))
+            val delegate = object : NSObject(), UIDocumentPickerDelegateProtocol {
+                override fun documentPicker(controller: UIDocumentPickerViewController, didPickDocumentsAtURLs: List<*>) {
+                    keepAlive.remove(this)
+                    val url = didPickDocumentsAtURLs.firstOrNull() as? NSURL ?: return
+                    val scoped = url.startAccessingSecurityScopedResource()
+                    val data = NSData.dataWithContentsOfURL(url)?.toByteArray()
+                    if (scoped) url.stopAccessingSecurityScopedResource()
+                    if (data != null) cb.value(PickedFile(data, url.lastPathComponent ?: "model.glb"))
+                    else AppState.get().error("Couldn't open", "That file couldn't be read.")
                 }
                 override fun documentPickerWasCancelled(controller: UIDocumentPickerViewController) { keepAlive.remove(this) }
             }

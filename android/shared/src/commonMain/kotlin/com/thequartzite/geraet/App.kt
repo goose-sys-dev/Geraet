@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 enum class Screen(val title: String, val key: String) {
-    IMAGES("Images", "F1"), STORY("Story", "F2"), CHAT("Chat", "F3"), STITCH("Stitch", "F4"), SETTINGS("Settings", "⚙")
+    IMAGES("Images", "F1"), STORY("Story", "F2"), CHAT("Chat", "F3"), STITCH("Stitch", "F4"), THREE_D("3D", "F5"), SETTINGS("Settings", "⚙")
 }
 
 /** First things to do when the app opens (both platforms). */
@@ -55,6 +55,7 @@ fun startApp(app: AppState, fresh: Boolean) {
     app.refreshAccount()
     if (app.local.enabled) app.local.refresh()
     if (fresh && app.updater.autoCheck) app.updater.check(manual = false)
+    if (app.meshy.key.isNotBlank()) { app.meshy.refreshBalance(); app.meshy.resume() }
 }
 
 @Composable
@@ -64,6 +65,7 @@ fun GeraetApp(app: AppState, start: Screen? = null, skipBoot: Boolean = false) {
         var screen by rememberSaveable { mutableStateOf(start ?: Screen.IMAGES) }
         var booting by rememberSaveable { mutableStateOf(p.retro && app.bootAnim && !skipBoot) }
         LaunchedEffect(Unit) { if (app.token.isBlank() && start == null) screen = Screen.SETTINGS }
+        LaunchedEffect(app.goTo) { app.goTo?.let { screen = it; app.goTo = null } }
         Box(Modifier.fillMaxSize().background(p.bgBrush).scanlines(p.retro && app.scanlines)) {
             BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 val wide = maxWidth >= 600.dp
@@ -77,6 +79,7 @@ fun GeraetApp(app: AppState, start: Screen? = null, skipBoot: Boolean = false) {
                                 Screen.STORY -> StoryScreen(app, wide)
                                 Screen.CHAT -> ChatScreen(app, wide)
                                 Screen.STITCH -> StitchScreen(app, wide)
+                                Screen.THREE_D -> ThreeDScreen(app, wide)
                                 Screen.SETTINGS -> SettingsScreen(app)
                             }
                         }
