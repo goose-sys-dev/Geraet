@@ -14,7 +14,7 @@ import kotlinx.coroutines.delay
 import platform.Foundation.NSData
 import platform.Foundation.NSDate
 import platform.Foundation.timeIntervalSince1970
-import platform.SceneKit.SCNAntialiasingModeMultisampling4X
+import platform.SceneKit.lookAt
 import platform.SceneKit.SCNLightingModelLambert
 import platform.SceneKit.SCNCamera
 import platform.SceneKit.SCNGeometry
@@ -74,7 +74,6 @@ private class SceneHolder {
     init {
         view.allowsCameraControl = true
         view.autoenablesDefaultLighting = false
-        view.antialiasingMode = SCNAntialiasingModeMultisampling4X
         view.scene = SCNScene()
         cameraNode.camera = SCNCamera().apply { fieldOfView = 40.0 }
         view.pointOfView = cameraNode
