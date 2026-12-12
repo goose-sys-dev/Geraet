@@ -23,7 +23,7 @@ run() {  # size label
   adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity >/dev/null; sleep 3.5; shot "$2-boot"
 }
 run 1080x2400 phone 420
-for t in aero metro soviet vapor; do
+for t in aero aero_dark metro soviet vapor; do
   for s in IMAGES THREE_D SETTINGS; do
     adb shell am force-stop $PKG
     adb shell am start -W -n $PKG/.MainActivity --es screen $s --ez noboot true --es theme $t >/dev/null

@@ -70,7 +70,7 @@ fun GeraetApp(app: AppState, start: Screen? = null, skipBoot: Boolean = false) {
             BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 val wide = maxWidth >= 600.dp
                 Column(Modifier.fillMaxSize()) {
-                    StatusStrip(app)
+                    StatusStrip(app, screen)
                     Row(Modifier.weight(1f).fillMaxWidth()) {
                         if (wide) Rail(screen) { screen = it }
                         Box(Modifier.weight(1f).fillMaxHeight().imePadding()) {
@@ -95,7 +95,7 @@ fun GeraetApp(app: AppState, start: Screen? = null, skipBoot: Boolean = false) {
 }
 
 @Composable
-private fun StatusStrip(app: AppState) {
+private fun StatusStrip(app: AppState, screen: Screen) {
     val p = LocalPalette.current
     Row(Modifier.fillMaxWidth().background(p.panel).padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -105,10 +105,12 @@ private fun StatusStrip(app: AppState) {
             style = MaterialTheme.typography.labelLarge.copy(fontSize = if (p.retro) 17.sp else 13.sp),
             color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (p.retro) BlinkCursor()
-        app.account?.let { a ->
-            Text("  " + (NovelAI.tiers[a.tier] ?: "?") + " · ${grouped(a.anlas)} Anlas",
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = if (p.retro) 17.sp else 13.sp), color = p.dim, maxLines = 1)
-        }
+        val right = if (screen == Screen.THREE_D) {
+            val m = app.meshy
+            "  Meshy · " + (m.credits?.let { "${grouped(it)} credits" } ?: if (m.key.isBlank()) "no key" else "credits: ?")
+        } else app.account?.let { a -> "  " + (NovelAI.tiers[a.tier] ?: "?") + " · ${grouped(a.anlas)} Anlas" }
+        if (right != null) Text(right,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = if (p.retro) 17.sp else 13.sp), color = p.dim, maxLines = 1)
     }
 }
 

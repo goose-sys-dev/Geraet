@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.1
+- On the 3D tab, the status bar shows your Meshy credits instead of Anlas (desktop, Android and iPad).
+- New theme: **Frutiger Aero (dark)**: night-sky glass, glossy blue buttons and the green Generate button.
+
 ## 2.3.0
 - **Meshy 3D** (new 3D tab, F5 on desktop): turn an image, several views of the same thing, or a text description into a 3D model. Then retexture it, remesh or convert it, rig it as a character, and animate it from Meshy's animation library or from a text description of a motion.
 - Right-click any image (More ▾ on Android and iPad) → *Make 3D model*. A whole batch can go in as up to 4 views.

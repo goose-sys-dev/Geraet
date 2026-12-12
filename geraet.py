@@ -61,10 +61,12 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "2.3.0"
+VERSION = "2.3.1"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
+    ("2.3.1", ["On the 3D tab the status bar shows your Meshy credits instead of Anlas",
+               "New theme: Frutiger Aero (dark)"]),
     ("2.3.0", ["Meshy 3D (F5): image, several views or text → 3D model; retexture, remesh, rig and animate it",
                "Right-click an image → Make 3D model; a built-in 3D viewer plays animations",
                "Models are downloaded into your 3D library right away (Meshy keeps them only 3 days)"]),
@@ -1951,6 +1953,10 @@ THEMES = {
              "bg": "#cfeeff", "panel": "#f3fbff", "field": "#ffffff", "text": "#0d3b5e",
              "bright": "#000000", "dim": "#4d7895", "faint": "#a8d4ee", "accent": "#1c97e6",
              "ai": "#24803a", "bad": "#d0312d", "goose": "#2b86cf", "beak": "#ffa726", "outfit": "leaf"},
+    "aero_dark": {"name": "Frutiger Aero (dark)", "retro": False, "style": "aero", "dark": True,
+                  "bg": "#04182c", "panel": "#0b2a45", "field": "#061a2f", "text": "#dcf2ff",
+                  "bright": "#ffffff", "dim": "#7fb4d8", "faint": "#1d4a6f", "accent": "#38b6ff",
+                  "ai": "#86f27a", "bad": "#ff6b6b", "goose": "#8fd8ff", "beak": "#ffa726", "outfit": "leaf"},
     "metro": {"name": "Frutiger Metro", "retro": False, "style": "metro",
               "bg": "#111111", "panel": "#1d1d1d", "field": "#262626", "text": "#ffffff",
               "bright": "#ffffff", "dim": "#9a9a9a", "faint": "#3a3a3a", "accent": "#e3008c",
@@ -2135,6 +2141,50 @@ QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{arrows['down']}
 QLabel#dim {{ color: {c['dim']}; }}
 QFrame#refRow {{ border: 1px solid {c['faint']}; }}
 QLabel#baseThumb {{ border: 1px dashed {c['dim']}; color: {c['dim']}; }}
+"""
+    if st == "aero" and c.get("dark"):
+        return common + f"""
+* {{ font-family: "Segoe UI", "Noto Sans", "Cantarell", sans-serif; font-size: 13px; }}
+QMainWindow, QDialog {{ background: qlineargradient(x1:0, y1:0, x2:0.3, y2:1, stop:0 #021022, stop:0.45 #06325a, stop:0.8 #0a4a5e, stop:1 #0d5b3c); }}
+QTabWidget::pane {{ border: 1px solid rgba(140,215,255,110); border-radius: 12px; top: -1px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(20,60,100,215), stop:1 rgba(6,26,48,225)); }}
+QTabBar::tab {{ padding: 6px 18px; margin-right: 4px; border: 1px solid rgba(130,200,245,120); border-bottom: none;
+    border-top-left-radius: 10px; border-top-right-radius: 10px; color: {c['text']};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2b5a82, stop:0.5 #173f63, stop:0.51 #0e3050, stop:1 #164068); }}
+QTabBar::tab:selected {{ color: #ffffff; border-color: #6fd0ff;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #7fd6ff, stop:0.5 #1f8fe0, stop:0.51 #0f74c4, stop:1 #39a8f5); }}
+QPlainTextEdit, QLineEdit, QTextBrowser, QSpinBox, QDoubleSpinBox, QComboBox, QListWidget {{
+    background: rgba(3,18,34,230); border: 1px solid #2d6a96; border-radius: 8px; padding: 3px; color: {c['text']};
+    selection-background-color: #1f8fe0; }}
+QPlainTextEdit:focus, QLineEdit:focus, QComboBox:focus {{ border: 1px solid #5cc8ff; }}
+QComboBox QAbstractItemView {{ background: #071d33; color: {c['text']}; selection-background-color: #1f8fe0; }}
+QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
+QPushButton, QToolButton {{ color: #eaf7ff; border: 1px solid #3f8fc4; border-radius: 11px; padding: 4px 14px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #4f86b0, stop:0.48 #23557e, stop:0.52 #123f66, stop:1 #1f5785); }}
+QPushButton:hover, QToolButton:hover {{ border-color: #7fd6ff;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #66a3cf, stop:0.48 #2d6c9c, stop:0.52 #18507f, stop:1 #2a6fa3); }}
+QPushButton:disabled, QToolButton:disabled {{ color: #4f7290; border-color: #1f4566; background: #0b2440; }}
+QPushButton#generate {{ color: #ffffff; font-weight: 700; font-size: 15px; border: 1px solid #5ed14a; border-radius: 14px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #9be67a, stop:0.48 #3fae2c, stop:0.52 #2a8f1c, stop:1 #57c63f); }}
+QPushButton#generate:hover {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #b2f290, stop:0.48 #4cc236, stop:0.52 #34a223, stop:1 #6bd84f); }}
+QPushButton#generate:disabled {{ color: #7d9c7d; border-color: #2f5a2f; background: #17331b; }}
+QPushButton#generate[short="true"] {{ border-color: #ff6b6b; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ff9a90, stop:0.5 #c0352b, stop:1 #e0574c); }}
+QGroupBox {{ border: 1px solid rgba(140,215,255,90); border-radius: 12px; margin-top: 14px; padding: 10px 6px 6px 6px;
+    background: rgba(120,200,255,22); }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: #8fdcff; font-weight: 600; }}
+QLabel#heading {{ color: #8fdcff; font-weight: 600; font-size: 14px; }}
+QProgressBar {{ border: 1px solid #2d6a96; border-radius: 8px; background: #061a2f; text-align: center; color: {c['text']}; }}
+QProgressBar::chunk {{ border-radius: 7px; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #9be67a, stop:0.5 #3fae2c, stop:1 #6bd84f); }}
+QStatusBar {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #12406a, stop:1 #04182c); border-top: 1px solid #2d6a96; color: {c['text']}; }}
+QMenuBar {{ background: transparent; color: {c['text']}; }}
+QMenu {{ background: #071d33; color: {c['text']}; border: 1px solid #2d6a96; }}
+QMenu::item:selected {{ background: #1f8fe0; color: #ffffff; }}
+QSlider::groove:horizontal {{ height: 6px; border-radius: 3px; background: #0f3354; }}
+QSlider::sub-page:horizontal {{ border-radius: 3px; background: #38b6ff; }}
+QSlider::handle:horizontal {{ width: 16px; margin: -6px 0; border-radius: 8px; border: 1px solid #7fd6ff;
+    background: qradialgradient(cx:0.4, cy:0.3, radius:0.8, stop:0 #ffffff, stop:1 #2a9df0); }}
+QFrame#refRow {{ border: 1px solid #23577f; border-radius: 10px; background: rgba(120,200,255,26); }}
+QToolTip {{ background: #0b2a45; color: {c['text']}; border: 1px solid #3f8fc4; }}
 """
     if st == "aero":
         return common + f"""
@@ -7739,6 +7789,8 @@ class ThreeDTab(QWidget):
     def refresh_balance(self, quiet=False):
         if not self.key():
             self.credits.setText("no Meshy key")
+            self.win.meshy_credits = None
+            self.win.update_account_label()
             return
 
         def ok(b):
@@ -7746,9 +7798,16 @@ class ThreeDTab(QWidget):
             if total is None:
                 total = (b.get("monthly_credits") or 0) + (b.get("permanent_credits") or 0)
             self.credits.setText(f"{int(total):,} credits")
-        self.win._run(meshy_balance, self.key(), on_ok=ok,
-                      on_err=(lambda m: self.credits.setText("credits: ?")) if quiet else
-                      (lambda m: self.win.error("Meshy", m)))
+            self.win.meshy_credits = int(total)
+            self.win.update_account_label()
+
+        def err(m):
+            self.credits.setText("credits: ?")
+            self.win.meshy_credits = None
+            self.win.update_account_label()
+            if not quiet:
+                self.win.error("Meshy", m)
+        self.win._run(meshy_balance, self.key(), on_ok=ok, on_err=err)
 
     # ---------------- animation library
     def load_anims(self):
@@ -8255,6 +8314,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.tabs)
         self.tabs.currentChanged.connect(
             lambda _i: [c.hide() for c in self.findChildren(TagCompleter)])
+        self.tabs.currentChanged.connect(lambda _i: self.update_account_label())
         for i, key in enumerate(("F1", "F2", "F3", "F4", "F5")):
             QShortcut(QKeySequence(key), self, activated=lambda i=i: self.tabs.setCurrentIndex(i))
 
@@ -8468,16 +8528,27 @@ class MainWindow(QMainWindow):
 
         def ok(info):
             self.account_data = info
-            self.account.setText(f"{TIERS.get(info['tier'], info['tier'])} · {info['anlas']:,} Anlas  ")
+            self._anlas_text = f"{TIERS.get(info['tier'], info['tier'])} · {info['anlas']:,} Anlas  "
+            self.update_account_label()
             self.image_tab.update_cost()
             if then:
                 then(info)
 
         def err(m):
-            self.account.setText("Account: offline  ")
+            self._anlas_text = "Account: offline  "
+            self.update_account_label()
             if not quiet:
                 self.error("Couldn't load account info", m)
         self._run(account_info, tok, on_ok=ok, on_err=err)
+
+    def update_account_label(self):
+        """Status bar, bottom right: Anlas everywhere, Meshy credits on the 3D tab."""
+        if getattr(self, "threed_tab", None) is not None and self.tabs.currentWidget() is self.threed_tab:
+            c = getattr(self, "meshy_credits", None)
+            self.account.setText(f"Meshy · {c:,} credits  " if c is not None else
+                                 "Meshy · no key  " if not self.cfg.get("meshy_key") else "Meshy · credits: ?  ")
+        else:
+            self.account.setText(getattr(self, "_anlas_text", ""))
 
     def refresh_text_models(self):
         tok = self.require_token()
