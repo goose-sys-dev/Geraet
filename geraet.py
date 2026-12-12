@@ -61,10 +61,13 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "2.2.1"
+VERSION = "2.3.0"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
+    ("2.3.0", ["Meshy 3D (F5): image, several views or text → 3D model; retexture, remesh, rig and animate it",
+               "Right-click an image → Make 3D model; a built-in 3D viewer plays animations",
+               "Models are downloaded into your 3D library right away (Meshy keeps them only 3 days)"]),
     ("2.2.1", ["Precise Reference now works on V5 Curated and Full, with the new Outfit reference",
                "V5: 'Prefer same outfit' for Character and Character & Style; Strength up to 5 (no Fidelity)"]),
     ("2.2.0", ["Gerät for iPad: the same app as on Android, installed with SideStore (Geraet.ipa on each release)"]),
@@ -7028,7 +7031,7 @@ class ModelView(QOpenGLWidget):
         lo, hi = scene.bounds
         self.target = QVector3D(*[(lo[k] + hi[k]) / 2 for k in range(3)])
         self.radius = max(1e-3, math.sqrt(sum((hi[k] - lo[k]) ** 2 for k in range(3))) / 2)
-        self.dist = self.radius * 3.2
+        self.dist = self.radius * 3.6
         self.yaw, self.pitch = 35.0, 12.0
         self.anim_index = 0 if scene.animations else -1
         self.t0 = time.monotonic()
@@ -7051,7 +7054,7 @@ class ModelView(QOpenGLWidget):
 
     def reset_view(self):
         if self.scene:
-            self.yaw, self.pitch, self.dist = 35.0, 12.0, self.radius * 3.2
+            self.yaw, self.pitch, self.dist = 35.0, 12.0, self.radius * 3.6
             self.update()
 
     # ---- GL

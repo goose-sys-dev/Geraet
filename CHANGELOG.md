@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0
+- **Meshy 3D** (new 3D tab, F5 on desktop): turn an image, several views of the same thing, or a text description into a 3D model. Then retexture it, remesh or convert it, rig it as a character, and animate it from Meshy's animation library or from a text description of a motion.
+- Right-click any image (More ▾ on Android and iPad) → *Make 3D model*. A whole batch can go in as up to 4 views.
+- A built-in 3D viewer on desktop, Android and iPad: spin, zoom, and play the model's animations.
+- Finished models are downloaded straight away into your 3D library (Meshy deletes its copies after 3 days), with GLB plus any of FBX, OBJ, USDZ, STL, 3MF or Blend.
+- The credit cost shows before you start, and your Meshy credit balance is in the corner. Needs a Meshy API key, which requires a Meshy Pro plan or higher (Settings → Meshy).
+
 ## 2.2.1
 - Precise Reference now works on **V5** Curated and Full (desktop, Android and iPad).
 - New **Outfit** reference type (V5), and a **Prefer same outfit** switch for Character and Character & Style.

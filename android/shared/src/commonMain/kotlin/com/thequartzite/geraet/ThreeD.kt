@@ -99,8 +99,9 @@ private fun ViewerPanel(app: AppState, modifier: Modifier) {
             }
         }
         val sel = m.selected
+        if (sel != null) Dim("${sel.title} · ${m.modelNote}", maxLines = 1)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Dim(if (sel != null) "${sel.title} · ${m.modelNote}" else "", Modifier.weight(1f))
+            Box(Modifier.weight(1f))
             val clips = m.model?.clips.orEmpty()
             if (clips.isNotEmpty()) {
                 Chooser(null, clips.mapIndexed { i, c -> c.name to i }, clip, { clip = it }, Modifier.width(150.dp))

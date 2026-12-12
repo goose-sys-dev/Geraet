@@ -119,7 +119,7 @@ private class SceneHolder {
                 scene.rootNode.addChildNode(node)
             }
             val c = m.center; val r = m.radius
-            cameraNode.position = SCNVector3Make(c[0] + r * 1.7f, c[1] + r * 0.7f, c[2] + r * 2.5f)
+            cameraNode.position = SCNVector3Make(c[0] + r * 2.0f, c[1] + r * 0.8f, c[2] + r * 2.9f)
             cameraNode.camera?.zNear = (r * 0.02).toDouble(); cameraNode.camera?.zFar = (r * 60).toDouble()
             cameraNode.lookAt(SCNVector3Make(c[0], c[1], c[2]))
             view.defaultCameraController.target = SCNVector3Make(c[0], c[1], c[2])
@@ -155,7 +155,7 @@ private class SceneHolder {
     fun reset() {
         val m = model ?: return
         val c = m.center; val r = m.radius
-        cameraNode.position = SCNVector3Make(c[0] + r * 1.7f, c[1] + r * 0.7f, c[2] + r * 2.5f)
+        cameraNode.position = SCNVector3Make(c[0] + r * 2.0f, c[1] + r * 0.8f, c[2] + r * 2.9f)
         cameraNode.lookAt(SCNVector3Make(c[0], c[1], c[2]))
         view.pointOfView = cameraNode
     }

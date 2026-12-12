@@ -58,8 +58,9 @@ fun Heading(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun Dim(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier = modifier, style = MaterialTheme.typography.bodySmall, color = LocalPalette.current.dim)
+fun Dim(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
+    Text(text, modifier = modifier, style = MaterialTheme.typography.bodySmall, color = LocalPalette.current.dim,
+        maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
 
 /** A titled box: dashed-look border on retro themes ("[ SIZE ]"), card on modern ones. */

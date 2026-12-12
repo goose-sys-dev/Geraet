@@ -373,7 +373,7 @@ class OrbitCamera {
     var radius = 1f
 
     fun frame(model: GltfModel) { radius = model.radius; target = model.center; reset() }
-    fun reset() { yaw = 35f; pitch = 12f; dist = radius * 3.2f }
+    fun reset() { yaw = 35f; pitch = 12f; dist = radius * 3.6f }
     fun rotate(dx: Float, dy: Float) { yaw -= dx * 0.4f; pitch = (pitch + dy * 0.3f).coerceIn(-85f, 85f) }
     fun zoom(factor: Float) { dist = (dist / factor).coerceIn(radius * 0.3f, radius * 20f) }
 

@@ -36,6 +36,8 @@
 
 **Stitch (F4)**: join images vertically or side by side. Pixels are copied 1:1 and the export is lossless PNG. Upload the result to DeviantArt.
 
+**3D (F5)**: AI 3D models through [Meshy](https://www.meshy.ai): image → 3D (right-click any image → *Make 3D model*), several views → 3D, or text → 3D. Then retexture, remesh/convert, rig a character, and animate it from Meshy's animation library or from a typed description of a motion. The built-in viewer spins, zooms and plays animations. Models are saved to `~/Pictures/NovelAI/3D` as GLB plus any of FBX, OBJ, USDZ, STL, 3MF or Blend. See [Meshy](#meshy-3d).
+
 **DeviantArt**: upload to Sta.sh or publish to your gallery through DeviantArt's official API, with DeviantArt's own tag suggestions as you type. Uploads are always labelled as AI-generated, with the NoAI opt-out on by default.
 
 **References**: NovelAI's Precise Reference (keep a character and/or style) and Vibe Transfer, with the extra Anlas shown before you generate. V4.5 only for now.
@@ -54,6 +56,18 @@
 3. It offers to install itself into your app menu. Click **Install & restart**.
 
 It lives in `~/.local/share/geraet/` and appears in the menu as **Gerät**. To remove it, run `~/.local/share/geraet/Geraet --uninstall`. Your settings stay in `~/.config/geraet/` until you delete them.
+
+## Meshy (3D)
+
+1. Meshy's API needs a **Pro plan or higher**. On [meshy.ai](https://www.meshy.ai), open your avatar → **API** → **Create API key**.
+2. Paste it into Gerät under **Settings → Meshy** (*Check key* shows your credits).
+3. On the **3D** tab, pick what to make. The credit cost shows next to the button before you start.
+
+Good to know:
+- Meshy deletes its copies of a model after **3 days**. Gerät downloads every finished model straight away, so your library keeps it. Retexture, remesh and rig chain from Meshy's copy while it exists; after that, Gerät uploads the GLB again. Animating needs a rig made in the last 3 days.
+- Tasks keep running on Meshy if you close Gerät. Unfinished ones are picked up again the next time it starts.
+- For rigging, generate in **A-pose** or **T-pose** (the *Pose* option) for the best results. Text → motion works on humanoid (biped) rigs.
+- Android keeps models inside the app (*Save a copy* puts one in Download/Gerät). On iPad they're in Files → Gerät → NovelAI → 3D.
 
 ## Local engine (ComfyUI)
 
