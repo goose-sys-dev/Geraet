@@ -65,7 +65,7 @@ class GltfPrim(
     val joints: IntArray?, val weights: FloatArray?, val indices: IntArray, val color: FloatArray, val image: Int?,
 ) { val vertexCount get() = positions.size / 3 }
 
-class GltfClip(val name: String, val length: Float, internal val channels: List<Channel>) {
+class GltfClip internal constructor(val name: String, val length: Float, internal val channels: List<Channel>) {
     internal class Channel(val node: Int, val path: String, val times: FloatArray, val values: FloatArray, val n: Int, val interp: String)
 }
 

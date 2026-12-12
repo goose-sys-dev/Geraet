@@ -12,6 +12,10 @@ import androidx.compose.ui.interop.UIKitView
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.delay
 import platform.Foundation.NSData
+import platform.Foundation.NSDate
+import platform.Foundation.timeIntervalSince1970
+import platform.SceneKit.SCNAntialiasingModeMultisampling4X
+import platform.SceneKit.SCNLightingModelLambert
 import platform.SceneKit.SCNCamera
 import platform.SceneKit.SCNGeometry
 import platform.SceneKit.SCNGeometryElement
@@ -63,14 +67,14 @@ private class SceneHolder {
     private val uvs = mutableListOf<SCNGeometrySource>()
     var clip = 0
     var playing = true
-    var t0 = platform.Foundation.NSDate().timeIntervalSince1970
+    var t0 = NSDate().timeIntervalSince1970
     var pausedAt = -1.0
     val cameraNode = SCNNode()
 
     init {
         view.allowsCameraControl = true
         view.autoenablesDefaultLighting = false
-        view.antialiasingMode = platform.SceneKit.SCNAntialiasingModeMultisampling4X
+        view.antialiasingMode = SCNAntialiasingModeMultisampling4X
         view.scene = SCNScene()
         cameraNode.camera = SCNCamera().apply { fieldOfView = 40.0 }
         view.pointOfView = cameraNode
@@ -101,7 +105,7 @@ private class SceneHolder {
             m.prims.forEachIndexed { i, p ->
                 val mat = SCNMaterial()
                 mat.doubleSided = true
-                mat.lightingModelName = platform.SceneKit.SCNLightingModelLambert
+                mat.lightingModelName = SCNLightingModelLambert
                 val img = p.image?.let { k -> images.getOrPut(k) { m.images.getOrNull(k)?.let { UIImage(data = it.toNSData()) } } }
                 if (img != null) mat.diffuse.contents = img
                 else mat.diffuse.contents = UIColor(red = p.color[0].toDouble(), green = p.color[1].toDouble(), blue = p.color[2].toDouble(),
@@ -118,9 +122,9 @@ private class SceneHolder {
             val c = m.center; val r = m.radius
             cameraNode.position = SCNVector3Make(c[0] + r * 1.7f, c[1] + r * 0.7f, c[2] + r * 2.5f)
             cameraNode.camera?.zNear = (r * 0.02).toDouble(); cameraNode.camera?.zFar = (r * 60).toDouble()
-            cameraNode.look(atPoint = SCNVector3Make(c[0], c[1], c[2]))
+            cameraNode.lookAt(SCNVector3Make(c[0], c[1], c[2]))
             view.defaultCameraController.target = SCNVector3Make(c[0], c[1], c[2])
-            t0 = platform.Foundation.NSDate().timeIntervalSince1970
+            t0 = NSDate().timeIntervalSince1970
         }
         view.scene = scene
         view.pointOfView = cameraNode
@@ -136,14 +140,14 @@ private class SceneHolder {
     fun tick() {
         val m = model ?: return
         val c = m.clips.getOrNull(clip) ?: return
-        val now = platform.Foundation.NSDate().timeIntervalSince1970
+        val now = NSDate().timeIntervalSince1970
         val t = (if (pausedAt >= 0) pausedAt else now - t0).toFloat() % c.length
         val f = m.frame(clip, t)
         f.forEachIndexed { i, (pos, nrm) -> nodes.getOrNull(i)?.geometry = geometry(i, pos, nrm) }
     }
 
     fun setPlaying(on: Boolean) {
-        val now = platform.Foundation.NSDate().timeIntervalSince1970
+        val now = NSDate().timeIntervalSince1970
         if (!on && pausedAt < 0) pausedAt = now - t0
         if (on && pausedAt >= 0) { t0 = now - pausedAt; pausedAt = -1.0 }
         playing = on
@@ -153,7 +157,7 @@ private class SceneHolder {
         val m = model ?: return
         val c = m.center; val r = m.radius
         cameraNode.position = SCNVector3Make(c[0] + r * 1.7f, c[1] + r * 0.7f, c[2] + r * 2.5f)
-        cameraNode.look(atPoint = SCNVector3Make(c[0], c[1], c[2]))
+        cameraNode.lookAt(SCNVector3Make(c[0], c[1], c[2]))
         view.pointOfView = cameraNode
     }
 }
