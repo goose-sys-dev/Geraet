@@ -1,10 +1,9 @@
 name: Android build
 
 # Builds a debug APK and runs the unit tests whenever the Android app changes.
+# Manual only (Actions → Android build → Run workflow), to save Actions minutes.
+# Releases still build and sign the APK in release.yml.
 on:
-  push:
-    branches: [main]
-    paths: ["android/**", ".github/workflows/android-ci.yml"]
   workflow_dispatch:
 
 jobs:

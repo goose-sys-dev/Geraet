@@ -2,10 +2,12 @@ name: iOS build
 
 # Builds the iPad app (unsigned .ipa for SideStore) and runs it on an iPad simulator:
 # every screen is opened and screenshotted to the ci-shots-ios branch; fails if the app crashes.
+# Runs only when VERSION in geraet.py has no .ipa released yet (or by hand): macOS minutes
+# count ten times on private repos, so a cheap Linux check decides first.
 on:
   push:
     branches: [main]
-    paths: ["geraet.py", "android/shared/**", "android/*.kts", "android/gradle/**", "ios/**", ".github/workflows/ios.yml", ".github/ios-smoke.sh"]
+    paths: ["geraet.py"]
   workflow_dispatch:
 
 permissions:
@@ -16,7 +18,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' geraet.py)
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if gh release view "v$ver" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx Geraet.ipa; then
+            echo "v$ver already has an .ipa — skipping the Mac build."; echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
   ios:
+    needs: gate
+    if: needs.gate.outputs.build == 'true'
     runs-on: macos-15
     timeout-minutes: 60
     steps:

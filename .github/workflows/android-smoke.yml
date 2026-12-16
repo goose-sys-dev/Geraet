@@ -2,11 +2,9 @@ name: Android smoke test
 
 # Boots an emulator (phone and tablet sizes), opens every screen, and saves screenshots
 # plus the error log to the ci-shots branch. Fails if the app crashes.
+# Manual only, to save Actions minutes.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ["android/**", ".github/workflows/android-smoke.yml", ".github/smoke.sh"]
 
 permissions:
   contents: write
