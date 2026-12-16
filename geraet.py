@@ -62,10 +62,13 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "2.3.1"
+VERSION = "2.4.0"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
+    ("2.4.0", ["Story tab start page: genre & tags, Storyteller or Text Adventure, and scenarios to pick from",
+               "Text Adventure mode: Do / Say / Story actions, like NovelAI's",
+               "Import NovelAI .scenario files (with placeholders), or save your story as a scenario"]),
     ("2.3.1", ["On the 3D tab the status bar shows your Meshy credits instead of Anlas",
                "New theme: Frutiger Aero (dark)"]),
     ("2.3.0", ["Meshy 3D (F5): image, several views or text → 3D model; retexture, remesh, rig and animate it",

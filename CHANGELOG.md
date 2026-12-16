@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0
+- **Story start page** ("Let's start writing!"): give the story a genre and tags (with 🎲 for ideas), choose **Storyteller** or **Text Adventure**, or pick a scenario. New ▸ brings it back.
+- **Text Adventure mode:** type what you do, choosing Do ("open the door"), Say ("hello?") or Story (narration), and the AI carries on. Undo takes the action back so you can edit it.
+- **Scenarios:** 12 built-in starters across fantasy, sci-fi, mystery, horror, cosy, cyberpunk and more. Shuffle for new picks, or open *View all* to search them.
+- Fill in a scenario's blanks (names and so on) before starting.
+- Import NovelAI `.scenario` files, placeholders included. *Save as scenario* adds your own story to the list.
+- Genre and tags go at the top of Memory as `[ Tags: …; Genre: … ]`, the header NovelAI recommends.
+
 ## 2.3.1
 - On the 3D tab, the status bar shows your Meshy credits instead of Anlas (desktop, Android and iPad).
 - New theme: **Frutiger Aero (dark)**: night-sky glass, glossy blue buttons and the green Generate button.

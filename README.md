@@ -36,6 +36,8 @@
 
 **Stitch (F4)**: join images vertically or side by side. Pixels are copied 1:1 and the export is lossless PNG. Upload the result to DeviantArt.
 
+**Story start page**: a new story opens on *Let's start writing!*. Set a genre and tags, then choose **Storyteller** (write alongside the AI) or **Text Adventure** (type Do / Say / Story actions). Or pick one of the built-in scenarios, or import a NovelAI `.scenario` file. Your own stories can be saved as scenarios too: on desktop they go in `~/.config/geraet/scenarios`.
+
 **3D (F5)**: AI 3D models through [Meshy](https://www.meshy.ai): image → 3D (right-click any image → *Make 3D model*), several views → 3D, or text → 3D. Then retexture, remesh/convert, rig a character, and animate it from Meshy's animation library or from a typed description of a motion. The built-in viewer spins, zooms and plays animations. Models are saved to `~/Pictures/NovelAI/3D` as GLB plus any of FBX, OBJ, USDZ, STL, 3MF or Blend. See [Meshy](#meshy-3d).
 
 **DeviantArt**: upload to Sta.sh or publish to your gallery through DeviantArt's official API, with DeviantArt's own tag suggestions as you type. Uploads are always labelled as AI-generated, with the NoAI opt-out on by default.
