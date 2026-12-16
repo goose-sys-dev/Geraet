@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 pyinstaller --onefile --noconfirm --windowed --name Geraet \
   --hidden-import certifi --collect-data certifi \
-  --add-data "fonts:fonts" \
+  --add-data "fonts:fonts" --add-data "scenarios:scenarios" \
   --exclude-module tkinter --exclude-module PySide6.QtNetwork \
   --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick \
   geraet.py

@@ -112,6 +112,14 @@ class StoryState(private val app: AppState) {
     var note by mutableStateOf(app.prefs.str("story_note"))
     var stops by mutableStateOf(app.prefs.str("story_stops"))
     var model by mutableStateOf(app.prefs.str("story_model", "glm-4-6"))
+    var mode by mutableStateOf(app.prefs.str("story_mode", "story"))
+    var genre by mutableStateOf(app.prefs.str("story_genre"))
+    var tags by mutableStateOf(app.prefs.str("story_tags"))
+    var showStart by mutableStateOf(app.prefs.str("story_text").isBlank())
+    var actionKind by mutableStateOf("do")
+    var action by mutableStateOf("")
+    var actionStart by mutableIntStateOf(-1)
+    val adventure get() = mode == "adventure"
     val gen = GenSettings(app, "story", 150, 1.0f, 0.05f)
     var running by mutableStateOf(false)
     var genStart by mutableIntStateOf(-1)
@@ -122,6 +130,7 @@ class StoryState(private val app: AppState) {
     fun persist() {
         app.save("story_text", text.text); app.save("story_memory", memory); app.save("story_note", note)
         app.save("story_stops", stops); app.save("story_model", model); gen.save()
+        app.save("story_mode", mode); app.save("story_genre", genre); app.save("story_tags", tags)
     }
 
     private fun buildPrompt(): String {
@@ -132,16 +141,33 @@ class StoryState(private val app: AppState) {
             lines.add(maxOf(0, lines.size - 3), "[ Author's note: $n ]")
             story = lines.joinToString("\n")
         }
-        val m = memory.trim()
+        var m = memory.trim()
+        val tagList = Scenarios.splitTags(tags).toMutableList()
+        if (adventure && tagList.none { it.lowercase() == "text adventure" }) tagList += "text adventure"
+        val head = Scenarios.attg(genre, tagList)
+        if (head.isNotEmpty() && "[ Tags:" !in m && "Genre:" !in m) m = "$head\n$m".trim()
         return if (m.isNotEmpty()) "$m\n\n$story" else story
     }
 
     fun send() {
         if (running) return
         if (app.token.isBlank()) return app.error("No API token", "Add your NovelAI token in Settings first.")
+        actionStart = -1
+        if (adventure) {
+            val line = Scenarios.action(actionKind, action)
+            if (line.isNotEmpty()) {
+                val t0 = text.text
+                val lead = if (t0.isEmpty() || t0.endsWith("\n\n")) "" else if (t0.endsWith("\n")) "\n" else "\n\n"
+                actionStart = t0.length
+                val t = t0 + lead + line + "\n"
+                text = TextFieldValue(t, TextRange(t.length))
+                action = ""
+            }
+        }
         val prompt = buildPrompt()
         if (prompt.isBlank()) return app.flash("Write the start of a story first.")
-        val stopList = stops.split(",").map { it.replace("\\n", "\n").replace("\\t", "\t") }.filter { it.trim().isNotEmpty() }.take(4)
+        val stopList = ((if (adventure) listOf("\n>") else emptyList()) +
+            stops.split(",").map { it.replace("\\n", "\n").replace("\\t", "\t") }.filter { it.trim().isNotEmpty() }).take(4)
         val body: JsonObject = buildJsonObject {
             put("model", model.trim()); put("prompt", prompt); put("stream", true); gen.fill(this)
             if (stopList.isNotEmpty()) putJsonArray("stop") { stopList.forEach { add(it) } }
@@ -179,9 +205,39 @@ class StoryState(private val app: AppState) {
         genStart = -1; genLen = 0
         return true
     }
-    fun undo() { removeLast(); persist() }
-    fun retry() { if (removeLast()) send() }
-    fun clear() { text = TextFieldValue(""); memory = ""; note = ""; genStart = -1; genLen = 0; persist() }
+    fun undo() {
+        val start = actionStart
+        if (removeLast() && start in 0..text.text.length) {
+            val removed = text.text.substring(start).trim()
+            val t = text.text.substring(0, start)
+            text = TextFieldValue(t, TextRange(t.length))
+            if (removed.startsWith("> ")) action = removed.removePrefix("> ").removePrefix("You ").trim()
+        }
+        actionStart = -1
+        persist()
+    }
+    fun retry() {
+        if (removeLast()) { val keep = action; action = ""; send(); action = keep }
+    }
+    fun clear() { text = TextFieldValue(""); memory = ""; note = ""; genStart = -1; genLen = 0; actionStart = -1; persist(); showStart = true }
+
+    private fun begin(t: String, mem: String, n: String, m: String) {
+        text = TextFieldValue(t, TextRange(t.length)); memory = mem; note = n; mode = m
+        genStart = -1; genLen = 0; actionStart = -1; action = ""
+        showStart = false
+        persist()
+    }
+    fun beginBlank(m: String) = begin("", "", "", m)
+    fun beginScenario(sc: Scenario, values: Map<String, String>) {
+        if (genre.isBlank()) genre = sc.genre
+        if (tags.isBlank()) tags = sc.tags.joinToString(", ")
+        begin(Scenarios.fill(sc.prompt, values), Scenarios.fill(sc.memory, values), Scenarios.fill(sc.authorsNote, values), sc.mode)
+        app.flash("Started “${sc.title}”.")
+    }
+    fun saveAsScenario(title: String, description: String) {
+        val sc = Scenario(title.trim(), "", description.trim(), mode, genre.trim(), Scenarios.splitTags(tags), memory, note, text.text)
+        try { Scenarios.saveUser(sc); app.flash("Saved “${sc.title}” to your scenarios.") } catch (e: Exception) { app.error("Save scenario", errText(e)) }
+    }
 }
 
 /** Tints the latest AI continuation so you can see what the model wrote. */
@@ -201,8 +257,10 @@ private class AiTint(val start: Int, val len: Int, val color: androidx.compose.u
 fun StoryScreen(app: AppState, wide: Boolean) {
     val s = app.story
     val p = LocalPalette.current
+    if (s.showStart) { StoryStart(app, wide); return }
+    var savingScenario by remember { mutableStateOf(false) }
     val saver = rememberTextSaver { app.flash("Story saved.") }
-    val opener = rememberTextOpener { text -> s.text = TextFieldValue(text); s.genStart = -1; s.genLen = 0; s.persist() }
+    val opener = rememberTextOpener { text -> s.text = TextFieldValue(text); s.genStart = -1; s.genLen = 0; s.showStart = false; s.persist() }
     val editor = @Composable { mod: Modifier ->
         Box(mod.background(p.field).border(1.dp, p.faint).padding(10.dp)) {
             BasicTextField(
@@ -211,17 +269,24 @@ fun StoryScreen(app: AppState, wide: Boolean) {
                 cursorBrush = SolidColor(p.text),
                 visualTransformation = AiTint(s.genStart, s.genLen, p.ai),
                 decorationBox = { inner ->
-                    if (s.text.text.isEmpty()) Dim("Start writing your story. Press Send and the AI continues it.")
+                    if (s.text.text.isEmpty()) Dim(if (s.adventure) "Your adventure appears here. Type what you do below and press Send."
+                        else "Start writing your story. Press Send and the AI continues it.")
                     inner()
                 },
             )
         }
     }
     val actions = @Composable {
+        if (s.adventure) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Chooser(null, listOf("Do" to "do", "Say" to "say", "Story" to "story"), s.actionKind, { s.actionKind = it }, Modifier.width(110.dp))
+            HGap(6)
+            Field(s.action, { s.action = it }, Modifier.weight(1f), placeholder = when (s.actionKind) {
+                "say" -> "What do you say?"; "story" -> "What happens next?"; else -> "What do you do?" })
+        }
         ButtonRow {
             if (s.running) { PrimaryButton("Writing…", {}, Modifier.weight(1f), enabled = false); GhostButton("Stop", { s.stop() }) }
             else {
-                PrimaryButton("Send", { s.send() }, Modifier.weight(1f))
+                PrimaryButton(if (s.adventure) "Send action" else "Send", { s.send() }, Modifier.weight(1f))
                 GhostButton("Retry", { s.retry() }, enabled = s.genLen > 0)
                 GhostButton("Undo", { s.undo() }, enabled = s.genLen > 0)
             }
@@ -229,6 +294,10 @@ fun StoryScreen(app: AppState, wide: Boolean) {
     }
     val side = @Composable {
         ModelPicker(app, s.model) { s.model = it }
+        Chooser("Mode", listOf("Storyteller" to "story", "Text adventure" to "adventure"), s.mode, { s.mode = it; s.persist() })
+        Heading("Genre & tags")
+        Field(s.genre, { s.genre = it }, placeholder = "Genre, e.g. fantasy")
+        Field(s.tags, { s.tags = it }, placeholder = "Tags, comma separated")
         Heading("Memory"); Field(s.memory, { s.memory = it }, singleLine = false, minLines = 3, placeholder = "Always sent at the top: setting, characters, style…")
         Heading("Author's note"); Field(s.note, { s.note = it }, singleLine = false, minLines = 2, placeholder = "e.g. Style: gothic, slow-burn.")
         Heading("Stop sequences"); Field(s.stops, { s.stops = it }, placeholder = "comma separated, \\n for newline")
@@ -238,7 +307,19 @@ fun StoryScreen(app: AppState, wide: Boolean) {
             GhostButton("Save…", { saver("story.txt", s.text.text) }, Modifier.weight(1f))
             GhostButton("New", { s.clear() }, Modifier.weight(1f))
         }
+        GhostButton("Save as scenario…", { savingScenario = true }, Modifier.fillMaxWidth())
         Dim("${s.text.text.split(Regex("\\s+")).count { it.isNotBlank() }} words")
+    }
+    if (savingScenario) {
+        var t by remember { mutableStateOf("My scenario") }
+        var d by remember { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog({ savingScenario = false }, containerColor = p.panel,
+            title = { Text("Save as scenario", color = p.text) },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Field(t, { t = it }, label = "Title"); Field(d, { d = it }, label = "Description (optional)")
+                Dim("It shows up on the start page under “Yours”.") } },
+            confirmButton = { PrimaryButton("Save", { if (t.isNotBlank()) { s.saveAsScenario(t, d); savingScenario = false } }) },
+            dismissButton = { GhostButton("Cancel", { savingScenario = false }) })
     }
     if (wide) {
         Row(Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

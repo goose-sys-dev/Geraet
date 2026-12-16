@@ -5,7 +5,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: ["geraet.py", "CHANGELOG.md", "build.sh", "fonts/**", "android/**", ".github/workflows/release.yml"]
+    paths: ["geraet.py", "CHANGELOG.md", "build.sh", "fonts/**", "scenarios/**", "android/**", ".github/workflows/release.yml"]
   workflow_dispatch:
 
 permissions:

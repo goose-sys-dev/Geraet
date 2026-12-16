@@ -1,0 +1,134 @@
+[
+  {
+    "title": "The Lighthouse at Fennick Rock",
+    "author": "Gerät",
+    "mode": "story",
+    "genre": "mystery",
+    "tags": ["gothic", "isolation", "slow-burn", "third person"],
+    "description": "A new keeper arrives at a lighthouse whose last keeper vanished, leaving the lamp lit and a logbook that stops mid-sentence.",
+    "memory": "${2#keeper[Edith Marrow]Keeper's name:The new lighthouse keeper} is a former ship's navigator, practical and stubborn, who took the post to get away from the mainland. The previous keeper, Abel Tregarth, disappeared three weeks ago. The supply boat comes once a fortnight.",
+    "authorsNote": "Style: atmospheric, restrained, coastal gothic. Reveal clues slowly.",
+    "prompt": "The supply boat left before ${keeper} had finished climbing the steps, its engine fading into the grey until only the sea was talking.\n\nFennick Rock was smaller than it had looked on the chart: a fist of black stone, the tower, a low cottage with a slate roof, and a vegetable patch the wind had flattened into ribbons. Someone had kept the lamp lit. That was the first thing that didn't sit right. Three weeks without a keeper, and the light had never once failed.\n\nInside the cottage the kettle was still on the range, cold. A coat hung by the door. On the table lay the logbook, open, its last entry written in a careful, upright hand:\n\n14th. Wind NE, moderate. Heard the knocking again at 2 a.m. Went down to the landing to"
+  },
+  {
+    "title": "Night Shift at the Bakelight Repair Counter",
+    "author": "Gerät",
+    "mode": "adventure",
+    "genre": "retro sci-fi",
+    "tags": ["atompunk", "1950s", "robots", "cosy", "second person"],
+    "description": "You run the late counter of an atomic-age repair shop. Tonight's first customer is a household robot that has brought itself in.",
+    "memory": "Setting: Atomic City, 1957, where every home has a robot butler and a rocket-shaped toaster. You are ${1#name[Dot]Your name:What the customers call you}, the night technician at Bakelight Atomics Repair & Service. The shop has a workbench, a parts wall of valves and springs, a Geiger counter that clicks when it's bored, and a coffee percolator older than you.",
+    "authorsNote": "Style: cheerful retro-futurism, gentle humour, mechanical detail.",
+    "prompt": "The neon sign above the door buzzes BAKELIGHT ATOMICS - REPAIRS DAY & NIGHT, with the second N of NIGHT flickering like it always does. Rain ticks against the window. The percolator gurgles.\n\nAt eleven minutes past midnight the bell over the door rings and a household robot shuffles in on its own: chrome dome, two pincer hands, a dented chest plate stencilled MODEL H-7 HOMEMAKER. It sets a small paper bag on the counter.\n\n\"Good evening,\" it says, in the warm voice of a radio announcer. \"I would like to report a fault. In myself. I have started to forget where I put things, and this morning I put the cat in the refrigerator.\" Its eye-lamps dim with embarrassment. \"She is fine. She was annoyed. I have brought payment.\" The bag rattles: it is full of bottle caps.\n\nYour workbench is clear, your screwdrivers are laid out, and the H-7 is waiting."
+  },
+  {
+    "title": "Seventeen Minutes of Air",
+    "author": "Gerät",
+    "mode": "adventure",
+    "genre": "science fiction",
+    "tags": ["survival", "space", "tense", "second person"],
+    "description": "Your EVA tether snapped during a hull repair. The station is turning away from you, and your suit says you have seventeen minutes.",
+    "memory": "You are an engineer aboard Kestrel Station, a cargo relay orbiting the gas giant Teague. Your suit has a cracked thruster pack (one working nozzle), a tool belt with a welding torch, a grapple line of 12 metres, and a radio that only picks up static. The station's airlock is on the far side of the ring.",
+    "authorsNote": "Style: tense, precise, physical. Track time and oxygen.",
+    "prompt": "The tether goes with a sound you feel more than hear, a dull twang through the soles of your boots, and then the hull is moving away from you. Or you are moving away from it. Out here it amounts to the same thing.\n\nKestrel Station turns slowly against the orange bulk of Teague, its solar wings flashing as they catch the light. You are drifting at maybe a metre a second, tumbling end over end, and every rotation brings the station back into view a little smaller.\n\nYour visor display blinks amber: SUIT O2 17:00. Then 16:59.\n\nYour left thruster nozzle is dead, crushed when the tether whipped against it. The right one still answers. The grapple line is coiled on your hip. Somewhere behind you, the station's antenna array sticks out from the ring like the spine of a fish."
+  },
+  {
+    "title": "The Seventh Apprentice",
+    "author": "Gerät",
+    "mode": "story",
+    "genre": "fantasy",
+    "tags": ["magic school", "coming-of-age", "found family", "third person"],
+    "description": "Six apprentices failed the old wizard's test. The seventh arrives with no magic at all and a very good reason to try.",
+    "memory": "${1#apprentice[Wren]Apprentice's name:The seventh apprentice}, sixteen, a ferryman's child from the marsh villages, has no recorded magical talent. Master Osric Vane, a tired and exacting wizard, lives in a crooked tower that rearranges its rooms at night. Six previous apprentices left within a week. The tower's familiar is a sardonic jackdaw called Pell.",
+    "authorsNote": "Style: warm, witty fantasy with real stakes. Magic has costs.",
+    "prompt": "The tower did not have a door. ${apprentice} walked around it twice to be sure, boots squelching in the wet grass, before the jackdaw on the weathervane took pity.\n\n\"Knock on the third stone from the bottom,\" it said. \"Politely. It's been in a mood since Tuesday.\"\n\n${apprentice} knocked. The stones shuffled aside like people making room on a bench, and a narrow staircase unrolled itself into the dark.\n\nMaster Osric Vane was waiting at the top, a long grey man in a long grey robe, holding a cup of tea he had clearly forgotten about. He looked at ${apprentice}'s muddy boots, at the patched satchel, and finally at the letter of introduction, which he did not take.\n\n\"You have no magic,\" he said. It wasn't a question. \"I can smell it. Or rather, I can't.\"\n\n\"No, sir,\" said ${apprentice}. \"But I've come anyway.\""
+  },
+  {
+    "title": "Last Train to Holloway Junction",
+    "author": "Gerät",
+    "mode": "story",
+    "genre": "horror",
+    "tags": ["trains", "liminal", "uncanny", "first person"],
+    "description": "You fall asleep on the last train home and wake on a line that isn't on any map, with one other passenger who seems to know you.",
+    "memory": "First person narrator, a commuter in modern-day England, tired and sceptical. The train is a four-carriage local service. Holloway Junction does not exist on any timetable.",
+    "authorsNote": "Style: quiet, creeping dread. Ordinary details made wrong.",
+    "prompt": "I must have fallen asleep somewhere after Reading, because when I opened my eyes the carriage lights had gone a dimmer, yellower colour and the window showed nothing but my own reflection.\n\nThe display above the door said NEXT STOP: HOLLOWAY JUNCTION. I had never heard of it. I've done that line every weekday for nine years.\n\nThere was one other passenger now, three rows down, facing me: an elderly woman in a green coat with a wicker basket on her knees. She was smiling as though we'd been talking for some time.\n\n\"You'll want to get off here, love,\" she said. \"Everyone does, the first time.\"\n\nThe train began to slow. Outside, a platform slid into view, lit by gas lamps, crowded with people standing perfectly still."
+  },
+  {
+    "title": "Neon Debts",
+    "author": "Gerät",
+    "mode": "adventure",
+    "genre": "cyberpunk",
+    "tags": ["noir", "hacker", "heist", "second person"],
+    "description": "You owe the wrong people. They'll wipe the debt if you lift one file from a corporate tower before sunrise.",
+    "memory": "Year 2089, the megacity of New Halden. You are ${1#handle[Glitch]Your handle:Your street name}, a freelance netrunner with a second-hand cyberdeck, a cheap optic implant, and 40,000 credits of debt to the Varga family. Target: a data shard in the 61st-floor vault of Orison Biotech tower. Contact: Mama Varga's fixer, a calm man called Ino.",
+    "authorsNote": "Style: punchy cyber-noir, sensory, rain and neon. Consequences stick.",
+    "prompt": "Rain sheets down the side of Orison Tower, turning the holographic ads into smeared watercolours: a smiling woman holding a glowing pill, a jellyfish made of light, the words LIVE LONGER, LIVE BETTER.\n\nYou're crouched on the roof of the noodle bar across the street, deck in your lap, optic implant zoomed on the tower's service entrance. Two guards. One drone, circling every ninety seconds. A delivery van idling with its back doors open.\n\nIno's voice crackles in your ear. \"Vault's on sixty-one. Shard's in the second rack. Sunrise is in five hours, ${handle}. Mama Varga is a patient woman, but not that patient.\"\n\nYour deck chirps: it has found three ways in. The service network, which is guarded by something that pings like military ICE. The delivery van's autopilot. And the building's window-cleaning rig, parked on the 40th floor."
+  },
+  {
+    "title": "A Cottage, a Kettle, and a Dragon",
+    "author": "Gerät",
+    "mode": "story",
+    "genre": "cosy fantasy",
+    "tags": ["slice of life", "wholesome", "dragons", "third person"],
+    "description": "A retired adventurer's quiet new life in the countryside is interrupted by a very small, very polite dragon who would like to rent the shed.",
+    "memory": "${1#hero[Bram Holloway]Retired adventurer's name:The main character}, once a famous monster-hunter, has retired to a cottage in the village of Little Fenwick to grow marrows and enter them in the summer fair. The dragon, Cinder, is the size of a goose, speaks very formally, and is fleeing an arranged hoard.",
+    "authorsNote": "Style: cosy, gentle comedy, village life. Low stakes, big heart.",
+    "prompt": "The marrows were coming along nicely. ${hero} had just finished measuring the largest, a respectable fourteen inches, when there was a small cough from the direction of the shed.\n\nSitting on the water butt was a dragon. It was the size of a goose, the colour of a well-polished copper kettle, and it was wearing what appeared to be a tea cosy as a hat.\n\n\"Forgive the intrusion,\" said the dragon. \"I am Cinder, third of my clutch. I understand you used to slay my kind.\"\n\n${hero} put down the tape measure, very slowly.\n\n\"I am not here for revenge,\" Cinder added quickly. \"I am here about the shed. Is it available? I can pay in gold. Well. In one piece of gold. And some interesting buttons.\""
+  },
+  {
+    "title": "The Detective of Larkspur Lane",
+    "author": "Gerät",
+    "mode": "adventure",
+    "genre": "mystery",
+    "tags": ["detective", "1920s", "whodunit", "second person"],
+    "description": "A country-house weekend, a storm, a cut phone line and a body in the library. Everyone has a motive, including the butler.",
+    "memory": "England, 1926. You are ${1#detective[Inspector Hale]Your name:The detective}, invited to Larkspur Hall for the weekend. The victim: Sir Reginald Ashby, found in the library. Suspects: Lady Cecily Ashby (his wife), Victor Ashby (nephew, in debt), Miss Ruth Penrose (secretary), Dr Lionel Grant (family doctor), Mr Fisk (butler, 30 years' service). The storm has flooded the only road.",
+    "authorsNote": "Style: classic golden-age whodunit. Fair-play clues, witty dialogue.",
+    "prompt": "Thunder rolls over Larkspur Hall as the grandfather clock in the hall strikes eleven. The guests have gathered in the drawing room, pale and silent, while Fisk the butler stands by the door as if guarding it.\n\nThe library is behind you. Sir Reginald Ashby lies slumped over his writing desk, a fountain pen still in his hand. The window is latched from the inside. The fire has burned low. On the blotter, half-written, is a letter that begins: \"My dear Victor, I have changed my mind about the\"\n\nThe telephone line was cut at some point this evening. Nobody can leave until the flood goes down.\n\nLady Cecily looks up at you. \"Well?\" she says. \"You're the detective. Detect.\""
+  },
+  {
+    "title": "After the Bloom",
+    "author": "Gerät",
+    "mode": "adventure",
+    "genre": "post-apocalyptic",
+    "tags": ["survival", "nature reclaimed", "exploration", "second person"],
+    "description": "Twenty years after the plants took the cities back, you scavenge a drowned shopping centre for seeds the settlement needs.",
+    "memory": "Twenty years ago a fast-growing fungal bloom overran the world's cities. Settlements now live on high ground. You are a scavenger from Hilltop, a village of 60 people. You carry a machete, a lantern, a rope, a filter mask (four hours left) and a canvas bag. You are looking for the garden centre on the lower level of the old Meridian Shopping Centre.",
+    "authorsNote": "Style: eerie beauty, quiet danger, resourcefulness.",
+    "prompt": "The Meridian Shopping Centre has become a greenhouse that nobody planned. Light falls through the shattered glass roof in green columns, and vines as thick as your arm hang from the escalators like ropes from a ship.\n\nThe ground floor is flooded to the ankles. Pale mushrooms the size of umbrellas grow from the tiles near the fountain, breathing out slow clouds of spores that glitter in the light. Your filter mask hisses with every breath.\n\nThe directory board is still standing, half-swallowed by moss. LOWER LEVEL: GREENWAYS GARDEN CENTRE, FOOD COURT, CAR PARK. The arrow points to a stairwell whose doorway is choked with roots.\n\nSomewhere deeper in the building, something knocks over a bin. Then it goes quiet."
+  },
+  {
+    "title": "Letters to the Clockmaker",
+    "author": "Gerät",
+    "mode": "story",
+    "genre": "romance",
+    "tags": ["epistolary", "historical", "slow-burn", "letters"],
+    "description": "A clockmaker in Prague and a cartographer in Lisbon fall into correspondence over a broken astronomical clock. Told in letters.",
+    "memory": "1890s. The story is told entirely as letters between Anton Kovář, a meticulous clockmaker in Prague, and ${1#writer[Inês Saraiva]The cartographer's name:The other letter-writer}, a sharp-tongued cartographer in Lisbon who inherited a broken astronomical clock. Letters take about ten days to arrive.",
+    "authorsNote": "Style: epistolary. Each letter dated and signed. Warmth that grows slowly beneath formality.",
+    "prompt": "Lisbon, 3rd March 1893\n\nDear Mr Kovář,\n\nI am told by everyone who should know that you are the only man in Europe who understands the clocks of the Prague school, and by my late uncle's solicitor that you are also the most expensive. I write in the hope that only one of these is true.\n\nI have inherited a clock. It is the height of a man, it has seven dials, and it believes that the moon is in Sagittarius, which I have it on good authority that it is not. It strikes thirteen every day at what I estimate to be a quarter to four. My neighbours have begun to complain.\n\nI enclose a drawing. I am a cartographer by trade, so the drawing is accurate even if the clock is not.\n\nYours, with some impatience,\n${writer}\n\n***\n\nPrague, 15th March 1893\n\nDear Miss Saraiva,\n\n"
+  },
+  {
+    "title": "Pirate Radio Free Fathom",
+    "author": "Gerät",
+    "mode": "adventure",
+    "genre": "comedy",
+    "tags": ["1960s", "pirate radio", "ensemble", "second person"],
+    "description": "You're the newest DJ on an illegal radio ship anchored off the coast. The generator's failing, the Navy is watching, and you're live in thirty seconds.",
+    "memory": "1966, the North Sea. Radio Free Fathom broadcasts pop records from a rusting trawler three miles off the English coast. You are the new DJ, on-air name ${1#dj[\"The Duke\"]Your DJ name:What listeners call you}. Crew: Skipper Moira (gruff captain), Lenny (engineer, fights with the generator), Pip (teenage record-runner), and a goat called Ringo who lives on deck.",
+    "authorsNote": "Style: madcap comedy, swinging sixties slang, warm ensemble banter.",
+    "prompt": "\"Thirty seconds!\" Pip shouts down the companionway, waving a stack of records over their head.\n\nThe studio is a cupboard. It smells of diesel and tea. The microphone is held together with gaffer tape, the turntable wobbles when the ship rolls, and somewhere below you, Lenny is swearing at the generator in three languages.\n\nThrough the porthole you can see a grey Navy launch circling at a polite distance, a man on its deck watching you through binoculars.\n\n\"Fifteen seconds!\" The red ON AIR bulb flickers. Ringo the goat bleats from the deck above.\n\nYou slide on the headphones. Somewhere out there, thousands of teenagers are hunched over transistor radios under their bedclothes, waiting for ${dj}."
+  },
+  {
+    "title": "The Empty Canvas",
+    "author": "Gerät",
+    "mode": "story",
+    "genre": "",
+    "tags": [],
+    "description": "A blank story with a tidy structure: fill in your own title, characters and opening line, and the AI picks up from there.",
+    "memory": "Title: ${1#title[Untitled]Story title:What is your story called?}\nMain character: ${2#hero[]Main character:Who is it about? A name and a sentence about them.}\nSetting: ${3#setting[]Setting:Where and when does it take place?}",
+    "authorsNote": "Style: ${4#style[vivid, character-driven prose]Style:How should it read?}",
+    "prompt": "${5#opening[]Opening line:Write the first sentence or two, and the AI continues from there.}"
+  }
+]

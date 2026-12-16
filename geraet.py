@@ -18,6 +18,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import ssl
 import stat
@@ -42,7 +43,7 @@ from PySide6.QtOpenGL import (QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram
                               QOpenGLTexture, QOpenGLVertexArrayObject)
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from shiboken6 import VoidPtr
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QProxyStyle, QStyle,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QGridLayout, QStackedWidget, QComboBox, QDialog, QProxyStyle, QStyle,
                                QStyledItemDelegate, QSlider, QMenu, QColorDialog, QProgressDialog,
                                QGraphicsPixmapItem, QGraphicsScene, QGraphicsView,
                                QDialogButtonBox, QDoubleSpinBox, QFileDialog,
@@ -4912,6 +4913,541 @@ def model_combo(cfg, key) -> QComboBox:
 # Story tab
 # ----------------------------------------------------------------------------
 
+# ----------------------------------------------------------------------------
+# Scenarios (story starters) and Text Adventure input
+# ----------------------------------------------------------------------------
+
+GENRES = ["fantasy", "science fiction", "mystery", "horror", "romance", "thriller", "comedy", "cosy fantasy",
+          "cyberpunk", "post-apocalyptic", "historical", "slice of life", "noir", "fairy tale", "space opera",
+          "gothic", "adventure", "western", "superhero", "retro sci-fi"]
+STORY_TAGS = ["magic", "dragons", "found family", "slow-burn", "heist", "time travel", "robots", "small town",
+              "court intrigue", "haunted house", "road trip", "secret identity", "detective", "pirates",
+              "coming-of-age", "isolation", "rivals to friends", "monster hunting", "space station", "1950s",
+              "atompunk", "gardening", "cooking", "trains", "lighthouse", "letters", "survival", "academia"]
+
+_PLACEHOLDER = re.compile(r"\$\{(\d*)#?([^\[\]{}:$]+?)(?:\[([^\]]*)\]([^:{}]*))?(?::([^{}]*))?\}")
+
+
+def scenario_placeholders(sc: dict) -> list[dict]:
+    """Every ${…} placeholder in a scenario, in display order: key, default, title, description."""
+    found: dict[str, dict] = {}
+    texts = [sc.get("prompt", ""), sc.get("memory", ""), sc.get("authorsNote", "")]
+    toc = [ln for ln in sc.get("prompt", "").split("\n") if ln.startswith("%{")]
+    texts = ["\n".join(ln.replace("%{", "${", 1) for ln in toc)] + texts
+    n = 0
+    for t in texts:
+        for m in _PLACEHOLDER.finditer(t):
+            order, key, default, title, desc = m.groups()
+            key = key.strip()
+            n += 1
+            p = found.get(key)
+            if p is None:
+                p = found[key] = {"key": key, "default": "", "title": "", "description": "",
+                                  "order": int(order) if order else 1000 + n}
+            if default is not None and not p["default"]:
+                p["default"] = default
+            if title and title.strip() and not p["title"]:
+                p["title"] = title.strip()
+            if desc and desc.strip() and not p["description"]:
+                p["description"] = desc.strip()
+            if order and p["order"] >= 1000:
+                p["order"] = int(order)
+    for p in sc.get("placeholders") or []:     # NovelAI .scenario files list them separately too
+        key = str(p.get("key", "")).strip()
+        if key and key not in found:
+            found[key] = {"key": key, "default": p.get("defaultValue", ""), "title": p.get("description", ""),
+                          "description": p.get("longDescription", ""), "order": int(p.get("order") or 1000)}
+    return sorted(found.values(), key=lambda p: p["order"])
+
+
+def fill_placeholders(text: str, values: dict[str, str]) -> str:
+    lines = [ln for ln in text.split("\n")]
+    while lines and lines[0].startswith("%{"):    # table of contents lines vanish
+        lines.pop(0)
+    text = "\n".join(lines)
+    return _PLACEHOLDER.sub(lambda m: values.get(m.group(2).strip(), m.group(3) or ""), text)
+
+
+def scenario_from_novelai(obj: dict) -> dict:
+    """Converts a NovelAI .scenario export into Gerät's scenario shape."""
+    ctx = obj.get("context") or []
+    memory = ctx[0].get("text", "") if len(ctx) > 0 and isinstance(ctx[0], dict) else ""
+    note = ctx[1].get("text", "") if len(ctx) > 1 and isinstance(ctx[1], dict) else ""
+    tags = [str(t) for t in obj.get("tags") or []]
+    prefix = str((obj.get("settings") or {}).get("prefix", ""))
+    adventure = "textadventure" in prefix.replace("_", "") or any(t.lower() in ("text adventure", "textadventure")
+                                                                    for t in tags)
+    return {"title": obj.get("title") or "Imported scenario", "author": obj.get("author", ""),
+            "description": obj.get("description", ""), "prompt": obj.get("prompt", ""),
+            "memory": obj.get("memory", memory), "authorsNote": obj.get("authorsNote", note),
+            "tags": [t for t in tags if t.lower() not in ("text adventure", "textadventure")],
+            "genre": obj.get("genre", ""), "mode": "adventure" if adventure else "story",
+            "placeholders": obj.get("placeholders") or []}
+
+
+def load_scenario_file(path: Path) -> dict:
+    obj = json.loads(Path(path).read_text("utf-8"))
+    if isinstance(obj, list):
+        obj = obj[0] if obj else {}
+    if "context" in obj or "scenarioVersion" in obj:
+        return scenario_from_novelai(obj)
+    if "prompt" not in obj:
+        raise ValueError("That file doesn't look like a scenario.")
+    return obj
+
+
+def builtin_scenarios() -> list[dict]:
+    try:
+        items = json.loads((resource_dir() / "scenarios" / "builtin.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return []
+    for s in items:
+        s["source"] = "builtin"
+    return items
+
+
+def user_scenarios_dir() -> Path:
+    return config_dir() / "scenarios"
+
+
+def user_scenarios() -> list[dict]:
+    out = []
+    d = user_scenarios_dir()
+    if d.is_dir():
+        for f in sorted(d.glob("*")):
+            if f.suffix.lower() in (".json", ".scenario"):
+                try:
+                    s = load_scenario_file(f)
+                    s["source"] = str(f)
+                    out.append(s)
+                except (OSError, ValueError):
+                    continue
+    return out
+
+
+def adventure_action(kind: str, text: str) -> str:
+    """Turns a Do / Say / Story input into a NovelAI text-adventure line (starting with '> ')."""
+    t = " ".join(text.strip().split())
+    if not t:
+        return ""
+    if kind == "story":
+        return f"> {t}"
+    if kind == "say":
+        t = t.strip('"“”')
+        end = t[-1]
+        verb = "ask" if end == "?" else "yell" if end == "!" else "say"
+        if end not in ".?!":
+            t += "."
+        return f'> You {verb}, "{t[0].upper()}{t[1:]}"'
+    low = t.lower()
+    for lead in ("you ", "i "):
+        if low.startswith(lead):
+            t = t[len(lead):]
+            break
+    if t[-1] not in ".?!":
+        t += "."
+    return f"> You {t[0].lower() + t[1:] if not t[:2].isupper() else t}"
+
+
+def attg_line(genre: str, tags: list[str]) -> str:
+    """NovelAI's recommended header for Memory: [ Tags: …; Genre: … ]."""
+    parts = []
+    if tags:
+        parts.append("Tags: " + ", ".join(tags))
+    if genre.strip():
+        parts.append("Genre: " + genre.strip())
+    return f"[ {'; '.join(parts)} ]" if parts else ""
+
+
+def split_tags(text: str) -> list[str]:
+    return [t.strip() for t in text.replace(";", ",").split(",") if t.strip()]
+
+
+class ScenarioCard(QFrame):
+    """One scenario in the start page: title, author, tags, description, ▶."""
+    chosen = Signal(dict)
+
+    def __init__(self, sc: dict | None, more: bool = False):
+        super().__init__()
+        self.sc = sc
+        self.setObjectName("scenarioCard")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMinimumHeight(150)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        if more:
+            lay.addStretch(1)
+            t = QLabel(heading_text("View all scenarios"))
+            t.setObjectName("scenarioTitle")
+            t.setAlignment(Qt.AlignCenter)
+            lay.addWidget(t)
+            sub = QLabel("Browse, search and import")
+            sub.setObjectName("dim")
+            sub.setAlignment(Qt.AlignCenter)
+            lay.addWidget(sub)
+            lay.addStretch(1)
+            return
+        top = QHBoxLayout()
+        title = QLabel(sc.get("title", "Untitled"))
+        title.setObjectName("scenarioTitle")
+        title.setWordWrap(True)
+        top.addWidget(title, 1)
+        play = QToolButton()
+        play.setText("▶")
+        play.setToolTip("Start this scenario")
+        play.clicked.connect(lambda: self.chosen.emit(self.sc))
+        top.addWidget(play, 0, Qt.AlignTop)
+        lay.addLayout(top)
+        by = QLabel("by " + (sc.get("author") or "unknown") + ("  ·  your scenario" if sc.get("source") not in (None, "builtin") else ""))
+        by.setObjectName("dim")
+        lay.addWidget(by)
+        chips = ["Text adventure" if sc.get("mode") == "adventure" else "Storyteller"]
+        if sc.get("genre"):
+            chips.append(sc["genre"])
+        chips += list(sc.get("tags") or [])[:4]
+        tl = QLabel("  ".join(f"[{c}]" if T["retro"] else c for c in chips))
+        tl.setObjectName("scenarioTags")
+        tl.setWordWrap(True)
+        lay.addWidget(tl)
+        d = QLabel(sc.get("description") or sc.get("prompt", "")[:200])
+        d.setWordWrap(True)
+        d.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        lay.addWidget(d, 1)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.chosen.emit(self.sc or {})
+
+
+def start_page_qss() -> str:
+    acc = T["text"] if T["retro"] else T["accent"]
+    radius = "0px" if T["retro"] or T.get("style") in ("metro", "soviet") else "10px"
+    return f"""
+QFrame#scenarioCard, QFrame#modeCard {{ border: 1px solid {T['faint']}; border-radius: {radius}; background: {T['panel']}; }}
+QFrame#scenarioCard:hover, QFrame#modeCard:hover {{ border: 1px solid {acc}; }}
+QFrame#modeCard[selected="true"] {{ border: 2px solid {acc}; }}
+QLabel#scenarioTitle {{ color: {T['bright']}; font-weight: 700; font-size: 15px; }}
+QLabel#modeTitle {{ color: {acc}; font-weight: 700; font-size: 20px; }}
+QLabel#startTitle {{ color: {acc}; font-weight: 700; font-size: 30px; }}
+QLabel#scenarioTags {{ color: {T['dim']}; font-size: 12px; }}
+"""
+
+
+class ModeCard(QFrame):
+    clicked = Signal()
+
+    def __init__(self, icon: str, title: str, text: str):
+        super().__init__()
+        self.setObjectName("modeCard")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMinimumHeight(130)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+        ic = QLabel(icon)
+        ic.setStyleSheet("font-size: 26px;")
+        lay.addWidget(ic)
+        t = QLabel(heading_text(title))
+        t.setObjectName("modeTitle")
+        t.setProperty("baseText", title)
+        lay.addWidget(t)
+        d = QLabel(text)
+        d.setWordWrap(True)
+        lay.addWidget(d)
+        lay.addStretch(1)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.clicked.emit()
+
+
+class ScenarioDialog(QDialog):
+    """Preview a scenario and fill in its placeholders before starting."""
+
+    def __init__(self, parent, sc: dict):
+        super().__init__(parent)
+        self.sc = sc
+        self.setWindowTitle(sc.get("title", "Scenario"))
+        self.resize(640, 620)
+        lay = QVBoxLayout(self)
+        t = QLabel(sc.get("title", ""))
+        t.setObjectName("scenarioTitle")
+        t.setStyleSheet("font-size: 20px;")
+        lay.addWidget(t)
+        meta = ["Text adventure" if sc.get("mode") == "adventure" else "Storyteller"]
+        if sc.get("genre"):
+            meta.append(sc["genre"])
+        meta += sc.get("tags") or []
+        m = QLabel(" · ".join(meta) + (f"   — by {sc['author']}" if sc.get("author") else ""))
+        m.setObjectName("dim")
+        m.setWordWrap(True)
+        lay.addWidget(m)
+        if sc.get("description"):
+            d = QLabel(sc["description"])
+            d.setWordWrap(True)
+            lay.addWidget(d)
+        self.fields: dict[str, QWidget] = {}
+        ph = scenario_placeholders(sc)
+        if ph:
+            box = QGroupBox("Make it yours")
+            f = QFormLayout(box)
+            for p in ph:
+                long = p["key"] in ("opening",) or len(p["default"]) > 60
+                w = QPlainTextEdit(p["default"]) if long else QLineEdit(p["default"])
+                if long:
+                    w.setMaximumHeight(90)
+                if p["description"]:
+                    w.setPlaceholderText(p["description"])
+                    w.setToolTip(p["description"])
+                f.addRow(p["title"] or p["key"], w)
+                self.fields[p["key"]] = w
+            lay.addWidget(box)
+        lay.addWidget(labelled("Opening"))
+        self.preview = QTextBrowser()
+        self.preview.setPlainText(fill_placeholders(sc.get("prompt", ""), {p["key"]: p["default"] for p in ph}))
+        lay.addWidget(self.preview, 1)
+        for w in self.fields.values():
+            (w.textChanged).connect(self.refresh)
+        bb = QDialogButtonBox()
+        go = bb.addButton("Start", QDialogButtonBox.AcceptRole)
+        go.setObjectName("generate")
+        bb.addButton(QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+    def values(self) -> dict[str, str]:
+        return {k: (w.toPlainText() if isinstance(w, QPlainTextEdit) else w.text()) for k, w in self.fields.items()}
+
+    def refresh(self):
+        self.preview.setPlainText(fill_placeholders(self.sc.get("prompt", ""), self.values()))
+
+
+class ScenarioBrowser(QDialog):
+    """All scenarios: built-in and your own, with search and a mode filter."""
+
+    def __init__(self, parent, scenarios: list[dict]):
+        super().__init__(parent)
+        self.setWindowTitle("Scenarios")
+        self.resize(820, 640)
+        self.scenarios = scenarios
+        self.picked: dict | None = None
+        self.imported = False
+        lay = QVBoxLayout(self)
+        row = QHBoxLayout()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search titles, tags, genres…")
+        self.kind = QComboBox()
+        for n, v in (("All", ""), ("Storyteller", "story"), ("Text adventure", "adventure"), ("Yours", "user")):
+            self.kind.addItem(n, v)
+        imp = QPushButton("Import .scenario…")
+        imp.clicked.connect(self.do_import)
+        folder = QPushButton("Folder")
+        folder.setToolTip("Your scenarios folder: drop .scenario or .json files here")
+        folder.clicked.connect(self.open_folder)
+        row.addWidget(self.search, 1)
+        row.addWidget(self.kind)
+        row.addWidget(imp)
+        row.addWidget(folder)
+        lay.addLayout(row)
+        self.grid_host = QWidget()
+        self.grid = QGridLayout(self.grid_host)
+        self.grid.setSpacing(10)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.NoFrame)
+        sc.setWidget(self.grid_host)
+        lay.addWidget(sc, 1)
+        self.setStyleSheet(start_page_qss())
+        self.search.textChanged.connect(self.fill)
+        self.kind.currentIndexChanged.connect(self.fill)
+        self.fill()
+
+    def fill(self, *_):
+        while self.grid.count():
+            w = self.grid.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        q = self.search.text().strip().lower()
+        k = self.kind.currentData()
+        shown = []
+        for s in self.scenarios:
+            hay = " ".join([s.get("title", ""), s.get("description", ""), s.get("genre", ""), " ".join(s.get("tags") or [])]).lower()
+            if q and q not in hay:
+                continue
+            if k == "user" and s.get("source") == "builtin":
+                continue
+            if k in ("story", "adventure") and s.get("mode", "story") != k:
+                continue
+            shown.append(s)
+        for i, s in enumerate(shown):
+            c = ScenarioCard(s)
+            c.chosen.connect(self.pick)
+            self.grid.addWidget(c, i // 2, i % 2)
+        if not shown:
+            lab = QLabel("No scenarios match.")
+            lab.setObjectName("dim")
+            self.grid.addWidget(lab, 0, 0)
+        self.grid.setRowStretch(self.grid.rowCount(), 1)
+
+    def pick(self, sc):
+        self.picked = sc
+        self.accept()
+
+    def do_import(self):
+        fn, _ = QFileDialog.getOpenFileName(self, "Import a scenario", str(Path.home()),
+                                            "Scenarios (*.scenario *.json);;All files (*)")
+        if not fn:
+            return
+        try:
+            sc = load_scenario_file(Path(fn))
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "Import", f"Couldn't read that scenario: {e}")
+            return
+        d = user_scenarios_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        dest = d / Path(fn).name
+        shutil.copy2(fn, dest)
+        sc["source"] = str(dest)
+        self.scenarios.insert(0, sc)
+        self.imported = True
+        self.kind.setCurrentIndex(0)
+        self.search.clear()
+        self.fill()
+
+    def open_folder(self):
+        d = user_scenarios_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(d)))
+
+
+class StoryStartPage(QWidget):
+    """'Let's start writing!' — genre & tags, Storyteller or Text Adventure, and scenarios to pick from."""
+    start_blank = Signal(str)       # mode
+    start_scenario = Signal(dict, dict)  # scenario, placeholder values
+
+    def __init__(self, tab: "StoryTab"):
+        super().__init__()
+        self.tab = tab
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        outer.addWidget(scroll)
+        host = QWidget()
+        scroll.setWidget(host)
+        page = QVBoxLayout(host)
+        page.setContentsMargins(40, 24, 40, 24)
+        page.setSpacing(14)
+        self.title = QLabel()
+        self.title.setObjectName("startTitle")
+        page.addWidget(self.title)
+
+        gt = QGroupBox("Genre and tags")
+        gl = QVBoxLayout(gt)
+        hint = QLabel("Before you begin, it helps to give your story a genre and some tags. They go at the top of "
+                      "Memory as [ Tags: …; Genre: … ], which tells the AI what kind of story this is.")
+        hint.setWordWrap(True)
+        gl.addWidget(hint)
+        frow = QHBoxLayout()
+        self.genre = QLineEdit()
+        self.genre.setPlaceholderText("e.g. fantasy, thriller, romance")
+        self.tags = QLineEdit()
+        self.tags.setPlaceholderText("e.g. magic, gardening, coming-of-age")
+        for label, edit, fn in (("Genre", self.genre, self.roll_genre), ("Tags", self.tags, self.roll_tags)):
+            col = QVBoxLayout()
+            col.addWidget(QLabel(label))
+            r = QHBoxLayout()
+            dice = QToolButton()
+            dice.setText("🎲")
+            dice.setToolTip(f"Random {label.lower()}")
+            dice.clicked.connect(fn)
+            r.addWidget(dice)
+            r.addWidget(edit, 1)
+            col.addLayout(r)
+            frow.addLayout(col, 1)
+        gl.addLayout(frow)
+        page.addWidget(gt)
+
+        page.addWidget(labelled("Next, what kind of experience do you want?"))
+        mrow = QHBoxLayout()
+        mrow.setSpacing(16)
+        self.story_card = ModeCard("✎", "Storyteller", "Write alongside the AI to flesh out your writing and ideas.")
+        self.adv_card = ModeCard("⚔", "Text Adventure", "Begin an AI-generated quest using words and actions: "
+                                                       "Do, Say, or add to the Story.")
+        self.story_card.clicked.connect(lambda: self.start_blank.emit("story"))
+        self.adv_card.clicked.connect(lambda: self.start_blank.emit("adventure"))
+        mrow.addWidget(self.story_card, 1)
+        mrow.addWidget(self.adv_card, 1)
+        page.addLayout(mrow)
+
+        srow = QHBoxLayout()
+        self.ideas = QLabel()
+        self.ideas.setTextFormat(Qt.RichText)
+        srow.addWidget(self.ideas, 1)
+        shuffle = QPushButton("Shuffle")
+        shuffle.clicked.connect(self.shuffle)
+        srow.addWidget(shuffle)
+        page.addLayout(srow)
+        sub = QLabel("Pick a scenario that tickles your fancy; you can read it and fill in the blanks before starting.")
+        sub.setObjectName("dim")
+        page.addWidget(sub)
+        self.cards = QGridLayout()
+        self.cards.setSpacing(16)
+        page.addLayout(self.cards)
+        page.addStretch(1)
+        self.scenarios = builtin_scenarios() + user_scenarios()
+        self.restyle()
+        self.shuffle()
+
+    def restyle(self):
+        self.setStyleSheet(start_page_qss())
+        self.title.setText(heading_text("Let's start writing!"))
+        acc = T["text"] if T["retro"] else T["accent"]
+        self.ideas.setText(f"<span style='font-size:17px; font-weight:700; color:{acc}'>Can't think of any ideas?</span> "
+                           f"<span style='font-size:17px; font-weight:700'>Pick one of ours to get started.</span>")
+
+    def roll_genre(self):
+        self.genre.setText(random.choice(GENRES))
+
+    def roll_tags(self):
+        self.tags.setText(", ".join(random.sample(STORY_TAGS, 3)))
+
+    def shuffle(self):
+        while self.cards.count():
+            w = self.cards.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        pool = list(self.scenarios)
+        random.shuffle(pool)
+        for i, sc in enumerate(pool[:3]):
+            c = ScenarioCard(sc)
+            c.chosen.connect(self.open_scenario)
+            self.cards.addWidget(c, i // 2, i % 2)
+        more = ScenarioCard(None, more=True)
+        more.chosen.connect(lambda _s: self.browse())
+        self.cards.addWidget(more, 1, 1)
+
+    def browse(self):
+        dlg = ScenarioBrowser(self, list(self.scenarios))
+        dlg.exec()
+        if dlg.imported:
+            self.scenarios = builtin_scenarios() + user_scenarios()
+        if dlg.picked:
+            self.open_scenario(dlg.picked)
+
+    def open_scenario(self, sc: dict):
+        if not sc:
+            return
+        dlg = ScenarioDialog(self, sc)
+        if dlg.exec() == QDialog.Accepted:
+            self.start_scenario.emit(sc, dlg.values())
+
+
 class StoryTab(QWidget):
     def __init__(self, win: "MainWindow"):
         super().__init__()
@@ -4920,9 +5456,15 @@ class StoryTab(QWidget):
         self.gen_start: int | None = None
         self.gen_len = 0
         self.file_path: str | None = self.cfg.get("story_file")
-
-        split = QSplitter(Qt.Horizontal, self)
-        QHBoxLayout(self).addWidget(split)
+        self.action_start: int | None = None
+        self.stack = QStackedWidget()
+        QHBoxLayout(self).addWidget(self.stack)
+        self.start_page = StoryStartPage(self)
+        self.start_page.start_blank.connect(self.begin_blank)
+        self.start_page.start_scenario.connect(self.begin_scenario)
+        self.stack.addWidget(self.start_page)
+        split = QSplitter(Qt.Horizontal)
+        self.stack.addWidget(split)
 
         # editor
         left = QWidget()
@@ -4930,7 +5472,7 @@ class StoryTab(QWidget):
         ll.setContentsMargins(0, 0, 0, 0)
         frow = QHBoxLayout()
         for text, slot in (("New", self.new_story), ("Open…", self.open_story), ("Save", self.save_story),
-                           ("Save as…", self.save_story_as)):
+                           ("Save as…", self.save_story_as), ("Save as scenario…", self.save_as_scenario)):
             b = QPushButton(text)
             b.clicked.connect(slot)
             frow.addWidget(b)
@@ -4944,6 +5486,23 @@ class StoryTab(QWidget):
         self.editor.setObjectName("storyEditor")
         self.editor.textChanged.connect(self.update_count)
         ll.addWidget(self.editor, 1)
+        # Text Adventure input: Do / Say / Story
+        self.adv_row = QWidget()
+        ar = QHBoxLayout(self.adv_row)
+        ar.setContentsMargins(0, 0, 0, 0)
+        self.adv_kind = QComboBox()
+        for n, v in (("Do", "do"), ("Say", "say"), ("Story", "story")):
+            self.adv_kind.addItem(n, v)
+        self.adv_kind.setToolTip("Do: an action (“open the door”) · Say: speech (“hello?”) · Story: narration, written as-is")
+        self.adv_input = QLineEdit()
+        self.adv_input.setPlaceholderText("What do you do?  (Enter to send — leave empty to let the story continue)")
+        self.adv_input.returnPressed.connect(self.send)
+        self.adv_kind.currentIndexChanged.connect(lambda _i: self.adv_input.setPlaceholderText(
+            {"do": "What do you do?", "say": "What do you say?", "story": "What happens next?"}[self.adv_kind.currentData()]
+            + "  (Enter to send — leave empty to let the story continue)"))
+        ar.addWidget(self.adv_kind)
+        ar.addWidget(self.adv_input, 1)
+        ll.addWidget(self.adv_row)
         brow = QHBoxLayout()
         self.send_btn = QPushButton("Send")
         self.send_btn.setMinimumHeight(36)
@@ -4978,6 +5537,21 @@ class StoryTab(QWidget):
         mrow.addWidget(refresh)
         sl.addWidget(labelled("Model"))
         sl.addLayout(mrow)
+        sl.addWidget(labelled("Mode"))
+        self.mode = QComboBox()
+        self.mode.addItem("Storyteller", "story")
+        self.mode.addItem("Text adventure", "adventure")
+        self.mode.currentIndexChanged.connect(self.apply_mode)
+        sl.addWidget(self.mode)
+        sl.addWidget(labelled("Genre & tags"))
+        self.genre = QLineEdit()
+        self.genre.setPlaceholderText("Genre, e.g. fantasy")
+        self.tags = QLineEdit()
+        self.tags.setPlaceholderText("Tags, comma separated")
+        self.genre.setToolTip("Sent at the top of Memory as [ Tags: …; Genre: … ]")
+        self.tags.setToolTip(self.genre.toolTip())
+        sl.addWidget(self.genre)
+        sl.addWidget(self.tags)
         sl.addWidget(labelled("Memory"))
         self.memory = QPlainTextEdit()
         self.memory.setPlaceholderText("Always sent at the top: setting, characters, style notes…")
@@ -5016,12 +5590,81 @@ class StoryTab(QWidget):
         self.memory.setPlainText(st.get("memory", ""))
         self.note.setPlainText(st.get("note", ""))
         self.stops.setText(st.get("stops", ""))
+        self.genre.setText(st.get("genre", ""))
+        self.tags.setText(st.get("tags", ""))
+        self.mode.setCurrentIndex(1 if st.get("mode") == "adventure" else 0)
+        self.apply_mode()
+        self.editor.moveCursor(QTextCursor.End)
+        self.stack.setCurrentIndex(1 if self.editor.toPlainText().strip() else 0)
+        self.update_buttons()
+
+    # ---- start page
+    def apply_mode(self, *_):
+        adv = self.mode.currentData() == "adventure"
+        self.adv_row.setVisible(adv)
+        self.editor.setPlaceholderText(
+            "Your adventure appears here. Type an action below — Do, Say or Story — and press Enter." if adv else
+            "Start writing your story here. Press Send (Ctrl+Enter) and the AI will continue it.")
+        self.send_btn.setText("Send" if not adv else "Send action")
+
+    def show_start(self):
+        self.start_page.genre.setText(self.genre.text())
+        self.start_page.tags.setText(self.tags.text())
+        self.start_page.restyle()
+        self.start_page.shuffle()
+        self.stack.setCurrentIndex(0)
+
+    def _reset_story(self, text="", memory="", note="", mode="story"):
+        self.editor.setPlainText(text)
+        self.memory.setPlainText(memory)
+        self.note.setPlainText(note)
+        self.mode.setCurrentIndex(1 if mode == "adventure" else 0)
+        self.file_path = None
+        self.gen_start, self.gen_len, self.action_start = None, 0, None
+        self.stack.setCurrentIndex(1)
         self.editor.moveCursor(QTextCursor.End)
         self.update_buttons()
+        self.store_settings()
+        (self.adv_input if mode == "adventure" else self.editor).setFocus()
+
+    def begin_blank(self, mode: str):
+        self.genre.setText(self.start_page.genre.text().strip())
+        self.tags.setText(self.start_page.tags.text().strip())
+        self._reset_story(mode=mode)
+
+    def begin_scenario(self, sc: dict, values: dict):
+        g = self.start_page.genre.text().strip() or sc.get("genre", "")
+        tags = self.start_page.tags.text().strip() or ", ".join(sc.get("tags") or [])
+        self.genre.setText(g)
+        self.tags.setText(tags)
+        self._reset_story(fill_placeholders(sc.get("prompt", ""), values),
+                          fill_placeholders(sc.get("memory", ""), values),
+                          fill_placeholders(sc.get("authorsNote", ""), values), sc.get("mode", "story"))
+        self.win.flash(f"Started “{sc.get('title', 'scenario')}”.")
+
+    def save_as_scenario(self):
+        from PySide6.QtWidgets import QInputDialog
+        title, ok = QInputDialog.getText(self, "Save as scenario", "Scenario title", text="My scenario")
+        if not ok or not title.strip():
+            return
+        desc, ok = QInputDialog.getText(self, "Save as scenario", "One-line description (optional)")
+        if not ok:
+            return
+        sc = {"title": title.strip(), "author": self.cfg.get("scenario_author", ""), "description": desc.strip(),
+              "mode": self.mode.currentData(), "genre": self.genre.text().strip(), "tags": split_tags(self.tags.text()),
+              "memory": self.memory.toPlainText(), "authorsNote": self.note.toPlainText(),
+              "prompt": self.editor.toPlainText()}
+        d = user_scenarios_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        fn = d / f"{safe_name(title, 'scenario')}.json"
+        fn.write_text(json.dumps(sc, indent=1, ensure_ascii=False), "utf-8")
+        self.start_page.scenarios = builtin_scenarios() + user_scenarios()
+        self.win.flash(f"Saved to your scenarios ({fn.name}). It shows up on the start page.")
 
     def store_settings(self):
         self.cfg.set("story", {"text": self.editor.toPlainText(), "memory": self.memory.toPlainText(),
-                               "note": self.note.toPlainText(), "stops": self.stops.text()})
+                               "note": self.note.toPlainText(), "stops": self.stops.text(),
+                               "genre": self.genre.text(), "tags": self.tags.text(), "mode": self.mode.currentData()})
         self.cfg.set("story_model", self.model.currentText())
         self.cfg.set("story_file", self.file_path)
         self.settings.store()
@@ -5047,13 +5690,20 @@ class StoryTab(QWidget):
             lines.insert(insert_at, f"[ Author's note: {note} ]")
             story = "\n".join(lines)
         memory = self.memory.toPlainText().strip()
+        tags = split_tags(self.tags.text())
+        if self.mode.currentData() == "adventure" and "text adventure" not in [t.lower() for t in tags]:
+            tags.append("text adventure")
+        head = attg_line(self.genre.text(), tags)
+        if head and "[ Tags:" not in memory and "Genre:" not in memory:
+            memory = f"{head}\n{memory}".strip()
         return f"{memory}\n\n{story}" if memory else story
 
     def stop_list(self):
         raw = self.stops.text().strip()
+        extra = ["\n>"] if self.mode.currentData() == "adventure" else []
         if not raw:
-            return []
-        return [s.replace("\\n", "\n").replace("\\t", "\t") for s in raw.split(",") if s.strip()][:4]
+            return extra
+        return (extra + [s.replace("\\n", "\n").replace("\\t", "\t") for s in raw.split(",") if s.strip()])[:4]
 
     def send(self):
         if self.worker and self.worker.isRunning():
@@ -5061,6 +5711,21 @@ class StoryTab(QWidget):
         token = self.win.require_token()
         if not token:
             return
+        self.action_start = None
+        if self.mode.currentData() == "adventure":
+            action = adventure_action(self.adv_kind.currentData(), self.adv_input.text())
+            if action:
+                cur = QTextCursor(self.editor.document())
+                cur.movePosition(QTextCursor.End)
+                self.action_start = cur.position()
+                existing = self.editor.toPlainText()
+                lead = "" if not existing or existing.endswith("\n\n") else ("\n" if existing.endswith("\n") else "\n\n")
+                cur.insertText(lead, QTextCharFormat())
+                fmt = QTextCharFormat()
+                fmt.setFontWeight(QFont.Bold)
+                cur.insertText(action, fmt)
+                cur.insertText("\n", QTextCharFormat())
+                self.adv_input.clear()
         prompt = self.build_prompt()
         if not prompt.strip():
             self.win.flash("Write the start of a story first.")
@@ -5127,28 +5792,43 @@ class StoryTab(QWidget):
         return True
 
     def undo_last(self):
-        self._remove_last()
+        start = self.action_start
+        if self._remove_last() and start is not None:
+            cur = QTextCursor(self.editor.document())
+            cur.setPosition(start)
+            cur.movePosition(QTextCursor.End, QTextCursor.KeepAnchor)
+            removed = cur.selectedText()
+            cur.removeSelectedText()
+            line = removed.replace("\u2029", "\n").strip()
+            if line.startswith("> "):    # give the action back so it can be edited
+                self.adv_input.setText(line[2:].removeprefix("You ").strip())
+        self.action_start = None
         self.update_buttons()
 
     def retry(self):
         if self._remove_last():
+            keep = self.adv_input.text()
+            self.adv_input.clear()      # retry continues from the same action, without adding a new one
             self.send()
+            self.adv_input.setText(keep)
 
     # files
     def new_story(self):
         if self.editor.toPlainText().strip() and QMessageBox.question(
-                self, "New story", "Clear the current story? (Save it first if you want to keep it.)") != QMessageBox.Yes:
+                self, "New story", "Start a new story? The current one is cleared (save it first if you want to keep it).") != QMessageBox.Yes:
             return
         self.editor.clear()
         self.memory.clear()
         self.note.clear()
         self.file_path = None
-        self.gen_start, self.gen_len = None, 0
+        self.gen_start, self.gen_len, self.action_start = None, 0, None
         self.update_buttons()
+        self.store_settings()
+        self.show_start()
 
     def open_story(self):
         fn, _ = QFileDialog.getOpenFileName(self, "Open story", str(Path.home()),
-                                            "Stories (*.txt *.md *.naistory.json);;All files (*)")
+                                            "Stories (*.txt *.md *.naistory.json *.scenario);;All files (*)")
         if not fn:
             return
         try:
@@ -5159,15 +5839,23 @@ class StoryTab(QWidget):
         if fn.endswith(".json"):
             try:
                 obj = json.loads(raw)
+                if "context" in obj or "scenarioVersion" in obj or ("prompt" in obj and "text" not in obj):
+                    sc = load_scenario_file(Path(fn))
+                    self.start_page.open_scenario(sc)
+                    return
                 self.editor.setPlainText(obj.get("text", ""))
                 self.memory.setPlainText(obj.get("memory", ""))
                 self.note.setPlainText(obj.get("note", ""))
+                self.genre.setText(obj.get("genre", ""))
+                self.tags.setText(obj.get("tags", ""))
+                self.mode.setCurrentIndex(1 if obj.get("mode") == "adventure" else 0)
             except ValueError:
                 self.editor.setPlainText(raw)
         else:
             self.editor.setPlainText(raw)
         self.file_path = fn
         self.gen_start, self.gen_len = None, 0
+        self.stack.setCurrentIndex(1)
         self.update_buttons()
 
     def save_story(self):
@@ -5188,7 +5876,9 @@ class StoryTab(QWidget):
             if fn.endswith(".json"):
                 Path(fn).write_text(json.dumps({"text": self.editor.toPlainText(),
                                                 "memory": self.memory.toPlainText(),
-                                                "note": self.note.toPlainText()}, indent=2), "utf-8")
+                                                "note": self.note.toPlainText(), "genre": self.genre.text(),
+                                                "tags": self.tags.text(), "mode": self.mode.currentData()},
+                                               indent=2), "utf-8")
             else:
                 Path(fn).write_text(self.editor.toPlainText(), "utf-8")
             self.win.flash(f"Saved {fn}")
@@ -8411,6 +9101,8 @@ class MainWindow(QMainWindow):
         it.batch_strip.setStyleSheet(strip_style())
         it.view.restyle()
         self.stitch_tab.view.restyle()
+        self.story_tab.start_page.restyle()
+        self.story_tab.start_page.shuffle()
         self.goose.render_state()
         for batch in it.batches.values():
             if batch.get("item") is not None and batch.get("thumb") is not None:
