@@ -64,10 +64,11 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "2.5.0"
+VERSION = "2.5.1"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
+    ("2.5.1", ["Android/iPad: the tag browser's Add button no longer hides behind the navigation bar"]),
     ("2.5.0", ["Tag browser (Tags… by the prompt): art styles, mediums and artists, with how often each is used",
                "Tag suggestions fill in from Danbooru when NovelAI suggests few; type artist: to look up artists"]),
     ("2.4.2", ["Android: fixed running out of memory after many images in one session"]),
@@ -2911,7 +2912,7 @@ class TagBrowser(QDialog):
             it = QListWidgetItem(t["tag"])
             it.setData(Qt.UserRole, (t["tag"], t.get("count"), None))
             self.list.addItem(it)
-        self.status.setText(note or (f"{len(tags)} tags" + ("" if len(tags) < self.limit else " — Load more for the rest")
+        self.status.setText(note or (("1 tag" if len(tags) == 1 else f"{len(tags)} tags") + ("" if len(tags) < self.limit else " — Load more for the rest")
                                      if tags else "Nothing found. Try a shorter search."))
         self.more_btn.setEnabled(bool(tags) and len(tags) >= self.limit and self.limit < 1000)
 

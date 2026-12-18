@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.5.1
+- Android/iPad: the tag browser's **Add** button no longer hides behind the navigation bar. It's also at the top next to Close as soon as you pick a tag. The scenario browser keeps clear of the system bars too.
+
 ## 2.5.0
 - **Tag browser:** press **Tags…** next to the prompt. It has three sections: art styles and mediums, artists, and all tags. Search finds a word anywhere in the name ("watercolor" finds *watercolor pencil (medium)* too), and each tag shows how often it's used. Add puts it in the prompt you were typing in, and artists go in as `artist:name`.
 - **Fuller suggestions:** when NovelAI suggests only a few tags, the pop-up tops up from Danbooru's tag list. Type `artist:` and a few letters to look up artists.

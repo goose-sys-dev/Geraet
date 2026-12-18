@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -116,13 +118,16 @@ fun TagBrowser(app: AppState, onAdd: (List<String>) -> Unit, onDismiss: () -> Un
         status = "Looking up…"
         status = try {
             tags = Danbooru.tags(query, when (kind) { "artist" -> "artist"; "style" -> "general"; else -> null }, limit)
-            if (tags.isEmpty()) "Nothing found. Try a shorter search." else "${tags.size} tags"
+            if (tags.isEmpty()) "Nothing found. Try a shorter search." else if (tags.size == 1) "1 tag" else "${tags.size} tags"
         } catch (e: Exception) { errText(e) }
     }
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(p.bg).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val add = { if (picked.isNotEmpty()) { onAdd(picked.toList()); app.flash("Added ${picked.joinToString(", ")}."); onDismiss() } }
+        Column(Modifier.fillMaxSize().background(p.bg).systemBarsPadding().imePadding().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Heading("Tag browser", Modifier.weight(1f))
+                if (picked.isNotEmpty()) { PrimaryButton("Add ${picked.size}", add); HGap(8) }
                 GhostButton("Close", onDismiss)
             }
             Dim("NovelAI's image models understand Danbooru tags. The number is how many Danbooru images use the tag: " +
@@ -144,9 +149,7 @@ fun TagBrowser(app: AppState, onAdd: (List<String>) -> Unit, onDismiss: () -> Un
                     GhostButton("Load more", { limit = (limit + 100).coerceAtMost(1000) }, Modifier.fillMaxWidth())
                 }
             }
-            PrimaryButton(if (picked.isEmpty()) "Pick tags to add" else "Add ${picked.size} to prompt",
-                { if (picked.isNotEmpty()) { onAdd(picked.toList()); app.flash("Added ${picked.joinToString(", ")}."); onDismiss() } },
-                Modifier.fillMaxWidth())
+            PrimaryButton(if (picked.isEmpty()) "Tap tags to pick them" else "Add ${picked.size} to prompt", add, Modifier.fillMaxWidth())
         }
     }
 }
