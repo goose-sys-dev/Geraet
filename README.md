@@ -124,14 +124,9 @@ Images save to Pictures/NovelAI. Tap an image to view it full screen and pinch t
 
 Gerät updates itself. Each new version is published here as a release, and the app offers **Download, install & restart** on launch (or use Help → Check for updates). Downloads are checked against their `.sha256` before installing.
 
-Because this repo is private, the app needs a read-only token to see the releases:
+The releases live at [goose-sys-dev/Geraet](https://github.com/goose-sys-dev/Geraet/releases). The repo is public, so no token is needed. Versions from before the move switch over automatically.
 
-1. GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate new token
-2. Repository access: **Only select repositories** → `Gert`
-3. Permissions: **Contents → Read-only** (nothing else)
-4. In Gerät: Settings → General → **GitHub releases** = `TheQuartzite/Gert`, then paste the token into **GitHub token**
-
-Without that, it still finds new versions you download into `~/Downloads`.
+It also finds new versions you download into `~/Downloads`.
 
 Help → What's new shows the changes. The version is always in the window title and status bar.
 

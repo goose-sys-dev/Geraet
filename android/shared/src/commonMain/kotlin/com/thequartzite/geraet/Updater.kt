@@ -107,8 +107,13 @@ object GitHub {
     }
 }
 
+/** Where new versions are published (moved from TheQuartzite/Gert; public, so no token needed). */
+const val RELEASE_REPO = "goose-sys-dev/Geraet"
+
 class Updater(private val app: AppState) {
-    var repo by mutableStateOf(app.prefs.str("github_repo", "TheQuartzite/Gert"))
+    var repo by mutableStateOf(app.prefs.str("github_repo", RELEASE_REPO).let {
+        if (it.isBlank() || it.equals("TheQuartzite/Gert", ignoreCase = true)) RELEASE_REPO.also { r -> app.prefs.put("github_repo", r) } else it
+    })
     var token by mutableStateOf(app.prefs.str("github_token"))
     var autoCheck by mutableStateOf(app.prefs.bool("update_auto", true))
     var busy by mutableStateOf(false)

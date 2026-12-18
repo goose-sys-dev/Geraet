@@ -55,6 +55,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QGridLayout, QStackedWid
                                QVBoxLayout, QWidget)
 
 APP_NAME = "Gerät"
+RELEASE_REPO = "goose-sys-dev/Geraet"     # where new versions are published
+OLD_RELEASE_REPO = "TheQuartzite/Gert"
 APP_ID = "geraet"            # ASCII id: folders, launcher, icon
 BIN_NAME = "Geraet"          # the app file
 # The app used to be called NovelAI Desktop; these keep old installs, settings and
@@ -62,10 +64,11 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "2.4.0"
+VERSION = "2.4.1"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
+    ("2.4.1", ["Updates now come from the project's new home, goose-sys-dev/Geraet (no token needed)"]),
     ("2.4.0", ["Story tab start page: genre & tags, Storyteller or Text Adventure, and scenarios to pick from",
                "Text Adventure mode: Do / Say / Story actions, like NovelAI's",
                "Import NovelAI .scenario files (with placeholders), or save your story as a scenario"]),
@@ -6806,13 +6809,13 @@ class SettingsDialog(QDialog):
         self.upd_dl.setChecked(cfg.get("update_downloads", True))
         form.addRow("Updates", self.upd_dl)
         self.gh_repo = QLineEdit(cfg.get("github_repo", ""))
-        self.gh_repo.setPlaceholderText("optional: owner/repo with releases")
+        self.gh_repo.setPlaceholderText(RELEASE_REPO)
         self.gh_repo.setToolTip("If set, the app checks that repo's latest GitHub Release for a "
                                 f"'{BIN_NAME}' file on start and offers to install it.")
         form.addRow("GitHub releases", self.gh_repo)
         self.gh_token = QLineEdit(cfg.get("github_token", ""))
         self.gh_token.setEchoMode(QLineEdit.Password)
-        self.gh_token.setPlaceholderText("only for a private repo: read-only token (github_pat_…)")
+        self.gh_token.setPlaceholderText("not needed (the repo is public)")
         self.gh_token.setToolTip("GitHub → Settings → Developer settings → Fine-grained tokens → Generate.\n"
                                  "Repository access: only this repo. Permissions: Contents → Read-only.")
         form.addRow("GitHub token", self.gh_token)
@@ -7180,6 +7183,9 @@ class Updater(QObject):
             return
         self.busy = True
         repo = (self.cfg.get("github_repo") or "").strip()
+        if not repo or repo.lower() == OLD_RELEASE_REPO.lower():
+            repo = RELEASE_REPO         # the repo moved; it's public now, so no token is needed
+            self.cfg.set("github_repo", repo)
         gh_token = (self.cfg.get("github_token") or "").strip()
         use_downloads = self.cfg.get("update_downloads", True) or manual
 

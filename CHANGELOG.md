@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.1
+- The project moved to [goose-sys-dev/Geraet](https://github.com/goose-sys-dev/Geraet). Update checks switch there automatically, and no GitHub token is needed any more.
+- Includes everything from 2.4.0, which never got its own release.
+
 ## 2.4.0
 - **Story start page** ("Let's start writing!"): give the story a genre and tags (with 🎲 for ideas), choose **Storyteller** or **Text Adventure**, or pick a scenario. New ▸ brings it back.
 - **Text Adventure mode:** type what you do, choosing Do ("open the door"), Say ("hello?") or Story (narration), and the AI carries on. Undo takes the action back so you can edit it.
