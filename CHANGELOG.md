@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.4.2
+- Android: fixed "Failed to allocate … until OOM" after generating lots of images in one session. Gerät now keeps the newest 24 images of the session in memory and asks Android for more room. Older ones drop off the strip but stay in Pictures/NovelAI if saving is on.
+
 ## 2.4.1
 - The project moved to [goose-sys-dev/Geraet](https://github.com/goose-sys-dev/Geraet). Update checks switch there automatically, and no GitHub token is needed any more.
 - Includes everything from 2.4.0, which never got its own release.

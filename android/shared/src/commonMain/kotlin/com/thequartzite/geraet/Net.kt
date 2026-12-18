@@ -70,7 +70,9 @@ object Http {
 
     private fun wrap(e: Throwable): Throwable = when (e) {
         is CancellationException, is ApiError -> e
-        else -> ApiError("Network error: ${e.message ?: e::class.simpleName}")
+        else -> if (e::class.simpleName == "OutOfMemoryError")
+            ApiError("Gerät ran out of memory. Older images from this session have been cleared from memory — try again. (They're still in Pictures/NovelAI if saving is on.)")
+        else ApiError("Network error: ${e.message ?: e::class.simpleName}")
     }
 
     /** Sends a request and reads the whole body. Non-2xx becomes an ApiError via [friendly] unless [raw]. */

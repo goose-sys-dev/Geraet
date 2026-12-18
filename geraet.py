@@ -64,10 +64,11 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "2.4.1"
+VERSION = "2.4.2"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
+    ("2.4.2", ["Android: fixed running out of memory after many images in one session"]),
     ("2.4.1", ["Updates now come from the project's new home, goose-sys-dev/Geraet (no token needed)"]),
     ("2.4.0", ["Story tab start page: genre & tags, Storyteller or Text Adventure, and scenarios to pick from",
                "Text Adventure mode: Do / Say / Story actions, like NovelAI's",

@@ -6,6 +6,7 @@
         <package android:name="org.kde.kdeconnect_tp" />
     </queries>
     <application
+        android:largeHeap="true"
         android:label="Gerät"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"

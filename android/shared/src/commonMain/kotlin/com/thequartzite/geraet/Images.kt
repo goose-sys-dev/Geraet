@@ -54,6 +54,9 @@ import kotlin.random.Random
 
 class GenImage(val bytes: ByteArray, val bitmap: ImageBitmap?, val seed: Long, var uri: String? = null, val secs: Double = 0.0)
 
+/** How many images of this session stay in memory (older batches drop off the strip). */
+const val MAX_SESSION_IMAGES = 24
+
 fun fmtSecs(t: Double): String = if (t < 60) fmt(t, 1) + " s" else "${(t / 60).toInt()}:" + fmt(t % 60, 1).padStart(4, '0')
 
 class Batch(val id: Int, val size: Int, val meta: String, val estimate: String) {
@@ -325,9 +328,14 @@ class ImagesState(private val app: AppState) {
                 if (current == null) viewerGoose = GooseState.IDLE
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                val oom = e::class.simpleName == "OutOfMemoryError" || "OOM" in (e.message ?: "") || "out of memory" in (e.message ?: "")
+                if (oom) {      // free the older half of this session's images so the next try has room
+                    while (batches.size > 1 && batches.sumOf { it.images.size } > MAX_SESSION_IMAGES / 2) batches.removeAt(batches.size - 1)
+                } else if (e !is Exception) throw e
                 if (current == null) viewerGoose = GooseState.ERROR
-                app.error("Image generation failed", errText(e))
+                app.error("Image generation failed", if (oom) "Gerät ran out of memory, so it cleared older images from this session " +
+                    "(they're still in Pictures/NovelAI if saving is on). Press Generate to try again." else errText(e))
             } finally {
                 running = false; preview = null
                 ticker?.cancel(); markWaiting(false)
@@ -348,9 +356,22 @@ class ImagesState(private val app: AppState) {
         batch.images += gi
         batch.selected = batch.images.size - 1
         if (batch !in batches) batches.add(0, batch)
+        trimHistory(batch)
         current = batch
         preview = null
         stepText = if (n > 1) "Done · image ${i + 1} of $n" else "Done"
+    }
+
+    /** Each image costs ~6 MB in memory (file + decoded picture); phones give an app ~256 MB in all.
+     *  Keep the newest images of this session only. Saved images stay in Pictures/NovelAI. */
+    private fun trimHistory(keep: Batch) {
+        var total = batches.sumOf { it.images.size }
+        while (total > MAX_SESSION_IMAGES && batches.size > 1) {
+            val old = batches.last()
+            if (old === keep) break
+            batches.removeAt(batches.size - 1)
+            total -= old.images.size
+        }
     }
 
     fun stop() { cancelled = true; app.status = "Stopping…" }
