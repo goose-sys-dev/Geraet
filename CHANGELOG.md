@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.5.0
+- **Tag browser:** press **Tags…** next to the prompt. It has three sections: art styles and mediums, artists, and all tags. Search finds a word anywhere in the name ("watercolor" finds *watercolor pencil (medium)* too), and each tag shows how often it's used. Add puts it in the prompt you were typing in, and artists go in as `artist:name`.
+- **Fuller suggestions:** when NovelAI suggests only a few tags, the pop-up tops up from Danbooru's tag list. Type `artist:` and a few letters to look up artists.
+- The tag data comes from Danbooru's public tag list (names and counts only, no images), the tagging style NovelAI's image models use.
+
 ## 2.4.2
 - Android: fixed "Failed to allocate … until OOM" after generating lots of images in one session. Gerät now keeps the newest 24 images of the session in memory and asks Android for more room. Older ones drop off the strip but stay in Pictures/NovelAI if saving is on.
 
