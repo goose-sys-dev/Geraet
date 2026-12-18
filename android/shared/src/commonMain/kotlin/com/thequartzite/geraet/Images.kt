@@ -387,11 +387,12 @@ class ImagesState(private val app: AppState) {
         val t = app.token
         if (t.isBlank()) return emptyList()
         val m = if (local() || model.startsWith("nai-diffusion-5")) "nai-diffusion-4-5-full" else model
-        return try { NovelAI.suggestTags(t, tagModel ?: m, frag) } catch (e: ApiError) {
+        val nai = try { NovelAI.suggestTags(t, tagModel ?: m, frag) } catch (e: ApiError) {
             if (tagModel == null && model != "nai-diffusion-4-5-full" && (e.message ?: "").startsWith("HTTP 4")) {
                 tagModel = "nai-diffusion-4-5-full"; NovelAI.suggestTags(t, tagModel!!, frag)
             } else throw e
         }
+        return Danbooru.merge(nai, frag)
     }
     private var tagModel: String? = null
 }
@@ -579,7 +580,12 @@ private fun ImageControls(app: AppState, s: ImagesState) {
     val refPicker = rememberImagePicker(false) { files -> files.firstOrNull()?.let { s.addRef(it.bytes, "from your gallery") } }
     Chooser("Model", s.modelOptions(), s.model, { s.chooseModel(it) })
     if (s.local()) Dim("Local engine · LoRAs below · no Anlas")
-    Heading("Prompt")
+    var browsing by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Heading("Prompt", Modifier.weight(1f))
+        GhostButton("Tags…", { browsing = true })
+    }
+    if (browsing) TagBrowser(app, { tags -> s.prompt = Danbooru.insert(s.prompt, tags) }, { browsing = false })
     TagField(s.prompt, { s.prompt = it }, { s.suggest(it) }, enabled = app.tagSuggest,
         placeholder = "1girl, silver hair, starry night, city lights", minLines = 3)
     CheckRow("Add quality tags", s.quality) { s.quality = it }

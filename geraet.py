@@ -2743,11 +2743,219 @@ def fmt_count(n: int) -> str:
     return str(n)
 
 
+# ----------------------------------------------------------------------------
+# Tag browser: Danbooru's public tag list (NovelAI's image models use Danbooru-style tags)
+# ----------------------------------------------------------------------------
+
+DANBOORU_BASE = os.environ.get("DANBOORU_BASE", "https://danbooru.donmai.us").rstrip("/")
+DANBOORU_CATS = {"general": 0, "artist": 1, "copyright": 3, "character": 4, "meta": 5}
+
+# Starting points for "Art styles & mediums" (all real Danbooru tags).
+STYLE_TAGS = [
+    "anime coloring", "flat color", "cel shading", "realistic", "photorealistic", "semi-realistic", "sketch",
+    "lineart", "monochrome", "greyscale", "limited palette", "pastel colors", "watercolor (medium)",
+    "oil painting (medium)", "acrylic paint (medium)", "gouache (medium)", "colored pencil (medium)",
+    "graphite (medium)", "ink (medium)", "marker (medium)", "pastel (medium)", "crayon (medium)",
+    "traditional media", "painting (medium)", "impasto", "pixel art", "1980s (style)", "1990s (style)",
+    "2000s (style)", "retro artstyle", "official art", "game cg", "chibi", "ukiyo-e", "art nouveau",
+    "art deco", "pop art", "impressionism", "surreal", "cyberpunk", "steampunk", "dieselpunk", "atompunk",
+    "gothic", "minimalism", "abstract", "pointillism", "halftone", "screentones", "manga", "comic",
+    "western comics (style)", "cartoonized", "toon (style)", "faux traditional media", "faux figure",
+    "papercraft", "paper cutout", "stained glass", "mosaic", "blueprint (medium)", "vaporwave", "synthwave",
+    "glitch", "film grain", "chromatic aberration", "bloom", "depth of field", "lens flare", "bokeh",
+    "backlighting", "rim lighting", "dramatic lighting", "high contrast", "muted color", "sepia",
+]
+
+
+def danbooru_tags(query: str = "", category: str | None = None, limit: int = 60) -> list[dict]:
+    """Tags whose name contains the query, most used first: [{"tag", "count"}]. No account needed."""
+    q = "_".join(query.strip().lower().split())
+    params = {"search[order]": "count", "search[hide_empty]": "yes", "search[is_deprecated]": "no",
+              "limit": str(limit)}
+    if q:
+        params["search[name_matches]"] = f"*{q}*" if "*" not in q else q
+    if category is not None:
+        params["search[category]"] = str(DANBOORU_CATS[category])
+    url = f"{DANBOORU_BASE}/tags.json?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"User-Agent": f"Geraet/{VERSION} (NovelAI client; tag lookup)",
+                                               "Accept": "application/json"})
+    try:
+        ctx = ssl_context() if url.startswith("https") else None
+        with urllib.request.urlopen(req, timeout=15, context=ctx) as r:
+            items = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise ApiError(f"Danbooru: HTTP {e.code}" + (" — too many lookups, wait a moment." if e.code == 429 else "")) from None
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise ApiError(f"Couldn't reach Danbooru: {getattr(e, 'reason', e)}") from None
+    out = []
+    for t in items if isinstance(items, list) else []:
+        name = str(t.get("name", "")).replace("_", " ")
+        if not name:
+            continue
+        if t.get("category") == 1:
+            name = "artist:" + name
+        out.append({"tag": name, "count": int(t.get("post_count") or 0)})
+    return out
+
+
+def merged_tag_suggest(token: str, model: str, frag: str) -> list[dict]:
+    """NovelAI's suggestions, topped up from Danbooru when NovelAI has few (and for artist: lookups)."""
+    nai: list[dict] = []
+    err = None
+    if token:
+        try:
+            nai = suggest_tags(token, model, frag)
+        except ApiError as e:
+            err = e
+    low = frag.strip().lower()
+    want_artist = low.startswith("artist:")
+    if len(nai) >= 6 and not want_artist:
+        return nai
+    try:
+        q = low.removeprefix("artist:").strip()
+        if len(q) < 2:
+            return nai
+        extra = danbooru_tags(q + "*", "artist" if want_artist else None, 12)
+        if not want_artist:
+            extra = [t for t in extra if not t["tag"].startswith("artist:")] + [t for t in extra if t["tag"].startswith("artist:")]
+    except ApiError:
+        if err and not nai:
+            raise err
+        return nai
+    have = {t["tag"].lower() for t in nai}
+    return nai + [t for t in extra if t["tag"].lower() not in have]
+
+
+class TagBrowser(QDialog):
+    """Browse art styles, mediums and artists (Danbooru's tag list) and add them to the prompt."""
+
+    def __init__(self, tab: "ImageTab"):
+        super().__init__(tab.win)
+        self.tab = tab
+        self.setWindowTitle("Tag browser")
+        self.resize(560, 680)
+        self.setWindowFlag(Qt.Tool, False)
+        lay = QVBoxLayout(self)
+        info = QLabel("NovelAI's image models understand Danbooru tags. The number is how many Danbooru images use "
+                      "the tag: higher usually means the model knows it better. Double-click (or Add) to put a tag "
+                      "in the prompt you were last typing in.")
+        info.setWordWrap(True)
+        info.setObjectName("dim")
+        lay.addWidget(info)
+        self.kind = QComboBox()
+        for n, v in (("Art styles & mediums", "style"), ("Artists", "artist"), ("All tags", "all")):
+            self.kind.addItem(n, v)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search anywhere in the name, e.g. watercolor, retro, ink…")
+        row = QHBoxLayout()
+        row.addWidget(self.kind)
+        row.addWidget(self.search, 1)
+        lay.addLayout(row)
+        self.list = QListWidget()
+        self.list.setItemDelegate(TagDelegate(self.list))
+        self.list.setSelectionMode(QListWidget.ExtendedSelection)
+        self.list.itemDoubleClicked.connect(lambda it: self.add([it]))
+        lay.addWidget(self.list, 1)
+        self.status = QLabel("")
+        self.status.setObjectName("dim")
+        lay.addWidget(self.status)
+        brow = QHBoxLayout()
+        self.more_btn = QPushButton("Load more")
+        self.more_btn.clicked.connect(self.more)
+        brow.addWidget(self.more_btn)
+        brow.addStretch(1)
+        add = QPushButton("Add to prompt")
+        add.setObjectName("generate")
+        add.clicked.connect(lambda: self.add(self.list.selectedItems()))
+        brow.addWidget(add)
+        close = QPushButton("Close")
+        close.clicked.connect(self.close)
+        brow.addWidget(close)
+        lay.addLayout(brow)
+        self.limit = 60
+        self.seq = 0
+        self._workers: list[QThread] = []
+        self.timer = QTimer(self, singleShot=True, interval=350, timeout=self.load)
+        self.search.textChanged.connect(lambda _t: (setattr(self, "limit", 60), self.timer.start()))
+        self.kind.currentIndexChanged.connect(lambda _i: (setattr(self, "limit", 60), self.load()))
+        self.load()
+
+    def more(self):
+        self.limit = min(1000, self.limit + 100)
+        self.load()
+
+    def load(self):
+        kind = self.kind.currentData()
+        q = self.search.text().strip()
+        self.seq += 1
+        seq = self.seq
+        if kind == "style" and not q:
+            self.show_tags([{"tag": t, "count": None} for t in STYLE_TAGS], note="Common styles and mediums — "
+                           "search to find more, with how often each is used.")
+            self.more_btn.setEnabled(False)
+            return
+        self.status.setText("Looking up…")
+        cat = {"artist": "artist", "style": "general", "all": None}[kind]
+        w = CallWorker(danbooru_tags, q, cat, self.limit)
+        w.result.connect(lambda tags, seq=seq: seq == self.seq and self.show_tags(tags))
+        w.failed.connect(lambda m, seq=seq: seq == self.seq and self.status.setText(m))
+        w.finished.connect(lambda w=w: self._workers.remove(w) if w in self._workers else None)
+        self._workers.append(w)
+        w.start()
+
+    def show_tags(self, tags, note=""):
+        self.list.clear()
+        for t in tags:
+            it = QListWidgetItem(t["tag"])
+            it.setData(Qt.UserRole, (t["tag"], t.get("count"), None))
+            self.list.addItem(it)
+        self.status.setText(note or (f"{len(tags)} tags" + ("" if len(tags) < self.limit else " — Load more for the rest")
+                                     if tags else "Nothing found. Try a shorter search."))
+        self.more_btn.setEnabled(bool(tags) and len(tags) >= self.limit and self.limit < 1000)
+
+    def add(self, items):
+        tags = [it.text() for it in items]
+        if not tags:
+            return
+        ed = TagCompleter.last_editor if TagCompleter.last_editor in self.tab.prompt_editors() else self.tab.prompt
+        plain = isinstance(ed, QPlainTextEdit)
+        text = ed.toPlainText() if plain else ed.text()
+        pos = ed.textCursor().position() if plain else ed.cursorPosition()
+        new, caret = insert_tags(text, pos, tags)
+        if plain:
+            ed.setPlainText(new)
+            c = ed.textCursor()
+            c.setPosition(caret)
+            ed.setTextCursor(c)
+        else:
+            ed.setText(new)
+            ed.setCursorPosition(caret)
+        self.tab.win.flash(f"Added {', '.join(tags)}.")
+
+
+def insert_tags(text: str, pos: int, tags: list[str]) -> tuple[str, int]:
+    """Puts tags into a comma-separated prompt at pos, tidying the commas. Returns (text, caret)."""
+    before, after = text[:pos].rstrip(), text[pos:].lstrip()
+    ins = ", ".join(tags)
+    if before and not before.endswith((",", "\n", "|")):
+        ins = ", " + ins
+    elif before:
+        ins = " " + ins
+    caret = len(before) + len(ins)
+    if after and not after.startswith((",", "\n", "|")):
+        ins += ", "
+    elif after.startswith(","):
+        pass
+    new = before + ins + after
+    return new, min(caret, len(new))
+
+
 class TagCompleter(QObject):
     """NovelAI-style tag suggestions for a prompt box. As you type a tag, a list of
     matching tags pops up under the cursor; ↑/↓ to choose, Tab/Enter to insert, Esc to close."""
     SEPARATORS = ",\n|"
     STRIP = " \t{}[]()"
+    last_editor = None      # the prompt box typed in most recently (the tag browser adds to it)
 
     def __init__(self, win: "MainWindow", editor, model_fn=None, source=None, host=None,
                   min_chars=2, on_error=None):
@@ -2847,7 +3055,7 @@ class TagCompleter(QObject):
             return self.show_tags(self.cache[key])
         self.seq += 1
         seq = self.seq
-        w = CallWorker(suggest_tags, token, model, frag)
+        w = CallWorker(merged_tag_suggest, token, model, frag)
 
         def ok(tags, seq=seq, key=key):
             self.cache[key] = tags
@@ -2930,6 +3138,8 @@ class TagCompleter(QObject):
 
     def eventFilter(self, obj, ev):
         t = ev.type()
+        if t == ev.Type.FocusIn:
+            TagCompleter.last_editor = self.editor
         if t == ev.Type.FocusOut:
             QTimer.singleShot(150, lambda: (not self.editor.hasFocus()) and self.hide())
         elif t == ev.Type.KeyPress and self.popup.isVisible():
@@ -3602,7 +3812,15 @@ class ImageTab(QWidget):
         form.addWidget(labelled("Model"))
         form.addWidget(self.model)
 
-        form.addWidget(labelled("Prompt"))
+        prow = QHBoxLayout()
+        prow.addWidget(labelled("Prompt"))
+        prow.addStretch(1)
+        tb = QToolButton()
+        tb.setText("Tags…")
+        tb.setToolTip("Browse art styles, mediums and artists, and add them to the prompt")
+        tb.clicked.connect(self.open_tag_browser)
+        prow.addWidget(tb)
+        form.addLayout(prow)
         self.prompt = QPlainTextEdit()
         self.prompt.setPlaceholderText("1girl, silver hair, starry night, city lights, looking at viewer")
         self.prompt.setMinimumHeight(110)
@@ -4428,6 +4646,19 @@ class ImageTab(QWidget):
         if self.current_bytes:
             self.win.stitch_tab.add_image(self.current_bytes, f"seed {self.current_seed}")
             self.win.flash(f"Added to Stitch — {self.win.stitch_tab.list.count()} image(s) there (F4).")
+
+    def open_tag_browser(self):
+        if getattr(self, "_tag_browser", None) is None:
+            self._tag_browser = TagBrowser(self)
+        self._tag_browser.show()
+        self._tag_browser.raise_()
+        self._tag_browser.activateWindow()
+
+    def prompt_editors(self) -> list:
+        eds = [self.prompt, self.negative]
+        for r in getattr(self, "characters", []):
+            eds += [getattr(r, "prompt", None), getattr(r, "uc", None)]
+        return [e for e in eds if e is not None]
 
     def send_to_3d(self):
         if self.current_bytes:
