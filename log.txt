@@ -1,0 +1,200 @@
+2026-12-18 03:08:15.952 Df Geraet[26303:12363] [com.apple.UIKit:Application] Deactivation reason removed: 11; deactivation reasons: 6176 -> 4128; animating application lifecycle event: 1
+2026-12-18 03:08:15.953 Df Geraet[26303:12372] [com.apple.UIIntelligenceSupport:xpc] establishing connection to agent
+2026-12-18 03:08:15.958 Df Geraet[26303:12372] [com.apple.xpc:session] [0x600002110000] Session created.
+2026-12-18 03:08:15.958 Df Geraet[26303:12372] [com.apple.xpc:session] [0x600002110000] Session created from connection [0x600003d045a0]
+2026-12-18 03:08:15.958 Df Geraet[26303:12372] [com.apple.xpc:connection] [0x600003d045a0] activating connection: mach=true listener=false peer=false name=com.apple.uiintelligencesupport.agent
+2026-12-18 03:08:15.958 Df Geraet[26303:12363] [com.apple.UIKit:InterfaceStyle] Not push traits update to screen for new style 1, <UIWindowScene: 0x104709b60> (517C7D88-6252-4C9E-A887-4AF132F6080D)
+2026-12-18 03:08:15.958 Df Geraet[26303:12372] [com.apple.xpc:session] [0x600002110000] Session activated
+2026-12-18 03:08:15.975 A  Geraet[26303:12363] (CoreFoundation) Updating Key-Value Observers Of Preferences
+2026-12-18 03:08:16.046 Df launchd_sim[4939:11dbf] [user/501:] failed lookup: name = com.apple.metal.simulator.Geraet, flags = 0x1, requestor = Geraet[26303], error = 3: No such process
+2026-12-18 03:08:16.046 Df Geraet[26303:12363] [com.apple.xpc:connection] [0x1047072b0] activating connection: mach=true listener=false peer=false name=com.apple.metal.simulator
+2026-12-18 03:08:16.049 Df Geraet[26303:12363] [com.apple.xpc:connection] [0x105812d30] activating connection: mach=true listener=false peer=false name=com.apple.metal.simulator
+2026-12-18 03:08:16.049 Df Geraet[26303:12363] [com.apple.xpc:connection] [0x105812e40] activating connection: mach=true listener=false peer=false name=com.apple.metal.simulator
+2026-12-18 03:08:16.069 Df Geraet[26303:1236f] [com.apple.xpc:connection] [0x105812540] activating connection: mach=true listener=false peer=false name=com.apple.fontservicesd
+2026-12-18 03:08:16.087 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] Reloading input views for: <Sharedandroidx.compose.ui.window.UserInputView7: 0x1047165e0; frame = (0 0; 834 1210); > force: 0
+2026-12-18 03:08:16.098 Df Geraet[26303:12363] [com.apple.UIKit:InputWindowController] Change from input view set: (null)
+2026-12-18 03:08:16.098 Df Geraet[26303:12363] [com.apple.UIKit:InputWindowController] Change to input view set: (null)
+2026-12-18 03:08:16.120 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _reloadInputViewsForKeyWindowSceneResponder: 1 force: 0, fromBecomeFirstResponder: 1 (automaticKeyboard: 1, reloadIdentifier: 44CCCC33-2C76-4EB9-BABC-288FFB55D942)
+2026-12-18 03:08:16.122 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder: <Sharedandroidx.compose.ui.window.UserInputView7: 0x1047165e0; frame = (0 0; 834 1210); >, automaticKeyboard: 1, force: 0
+2026-12-18 03:08:16.122 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder, found custom inputView: <(null): 0x0>, customInputViewController: <(null): 0x0>
+2026-12-18 03:08:16.123 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder, found inputAccessoryView: <(null): 0x0>
+2026-12-18 03:08:16.123 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder, responderRequiresKeyboard 0 (automaticKeyboardEnabled: 1, activeInstance: <(null): 0x0>, self.isOnScreen: 0, requiresKBWhenFirstResponder: 0)
+2026-12-18 03:08:16.123 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder, useKeyboard 0 (allowsSystemInputView: 1, !inputView <(null): 0x0>, responderRequiresKeyboard 0)
+2026-12-18 03:08:16.123 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder, configuring _responderWithoutAutomaticAppearanceEnabled: <(null): 0x0> (_automaticAppearEnabled: 1)
+2026-12-18 03:08:16.123 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder, needsIVPlaceholder: 0, needsIAVPlaceholder: 0, needsInputSetWithPlaceholder: 0
+2026-12-18 03:08:16.123 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder returning: <<UIInputViewSet: 0x600003504580>; (empty)>
+2026-12-18 03:08:16.123 Df Geraet[26303:12363] [com.apple.UIKit:UIPeripheralHost] endPlacementForInputViewSet: <<UIInputViewSet: 0x600003504580>; (empty)> windowScene: <UIWindowScene: 0x104709b60; role: UIWindowSceneSessionRoleApplication; persistentIdentifier: 517C7D88-6252-4C9E-A887-4AF132F6080D; activationState: UISceneActivationStateForegroundInactive>
+2026-12-18 03:08:16.124 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardArbiterClientLog] isWritingToolsHandlingKeyboardTracking:Y (WT ready:Y, Arbiter ready:Y)
+2026-12-18 03:08:16.124 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardArbiterClientLog] -[_UIRemoteKeyboards prepareToMoveKeyboard:withIAV:isIAVRelevant:showing:notifyRemote:forScene:] position: {{0, 0}, {0, 0}} visible: 0; notifyRemote: 1; isMinimized: NO
+2026-12-18 03:08:16.124 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardVisualMode] Show keyboard with visual mode windowed (0)
+2026-12-18 03:08:16.367 Df Geraet[26303:12363] [com.apple.xpc:connection] [0x600003d214a0] activating connection: mach=true listener=false peer=false name=com.apple.IOSurface.Remote
+2026-12-18 03:08:16.442 Df Geraet[26303:1236f] [com.apple.UIKit:BackgroundTask] Ending background task with UIBackgroundTaskIdentifier: 2
+2026-12-18 03:08:16.442 Df Geraet[26303:1236f] [com.apple.UIKit:BackgroundTask] Ending task with identifier 2 and description: <_UIBackgroundTaskInfo: 0x6000017068c0>: taskID = 2, taskName = Persistent SceneSession Map Update, creationTime = 898 (elapsed = 1), _expireHandler: <__NSGlobalBlock__: 0x1e6965d48>
+2026-12-18 03:08:16.442 Df Geraet[26303:1236f] [com.apple.UIKit:BackgroundTask] Decrementing reference count for assertion <BKSProcessAssertion: 0x600002108dc0> (used by background task with identifier 2: <_UIBackgroundTaskInfo: 0x6000017068c0>: taskID = 2, taskName = Persistent SceneSession Map Update, creationTime = 898 (elapsed = 1))
+2026-12-18 03:08:16.649 Df Geraet[26303:12363] [com.apple.UIKit:UIFocus] Failed to update focus with context <UIFocusUpdateContext: 0x600003309f40: previouslyFocusedItem=(null), nextFocusedItem=(null), focusHeading=None>. No additional info available.
+2026-12-18 03:08:16.653 Df Geraet[26303:12363] [com.apple.network:activity] Create activity from XPC object <nw_activity 50:1 [39843130-90BE-4991-90B8-D048B266EC2E] (reporting strategy default)>
+2026-12-18 03:08:16.653 Df Geraet[26303:12363] [com.apple.network:activity] Create activity from XPC object <nw_activity 50:2 [214D6DDE-2AF6-46CC-84FA-C2CDF7D416BC] (reporting strategy default)>
+2026-12-18 03:08:16.653 Df Geraet[26303:12363] [com.apple.network:activity] Set activity <nw_activity 50:1 [39843130-90BE-4991-90B8-D048B266EC2E] (reporting strategy default)> as the global parent
+2026-12-18 03:08:16.653 Df Geraet[26303:12363] [com.apple.UIKit:BackgroundTask] Ending background task with UIBackgroundTaskIdentifier: 1
+2026-12-18 03:08:16.653 Df Geraet[26303:12363] [com.apple.UIKit:BackgroundTask] Ending task with identifier 1 and description: <_UIBackgroundTaskInfo: 0x60000170a180>: taskID = 1, taskName = Launch Background Task for Coalescing, creationTime = 898 (elapsed = 1), _expireHandler: (null)
+2026-12-18 03:08:16.653 Df Geraet[26303:12363] [com.apple.UIKit:BackgroundTask] Decrementing reference count for assertion <BKSProcessAssertion: 0x600002108dc0> (used by background task with identifier 1: <_UIBackgroundTaskInfo: 0x60000170a180>: taskID = 1, taskName = Launch Background Task for Coalescing, creationTime = 898 (elapsed = 1))
+2026-12-18 03:08:16.653 Df Geraet[26303:12363] [com.apple.UIKit:BackgroundTask] Will invalidate assertion: <BKSProcessAssertion: 0x600002108dc0> for task identifier: 1
+2026-12-18 03:08:16.654 Df Geraet[26303:12363] [com.apple.UIKit:UpdateScheduler] Target list changed: <CADisplay:LCD PurpleMain>
+2026-12-18 03:08:16.655 Df Geraet[26303:12363] [com.apple.UIKit:AppLifecycle] sceneOfRecord: sceneID: sceneID:com.thequartzite.geraet-default  persistentID: 517C7D88-6252-4C9E-A887-4AF132F6080D
+2026-12-18 03:08:16.655 A  Geraet[26303:12363] (CoreFoundation) Updating Key-Value Observers Of Preferences
+2026-12-18 03:08:16.656 A  Geraet[26303:1236f] (RunningBoardServices) didChangeInheritances
+2026-12-18 03:08:16.659 A  Geraet[26303:12375] (RunningBoardServices) didChangeInheritances
+2026-12-18 03:08:16.665 Df Geraet[26303:12363] [com.apple.UIKit:EventDeferring] [0x6000029107e0] Scene target of event deferring environments did update: scene: 0x104709b60; current systemShellManagesKeyboardFocus: 1; systemShellManagesKeyboardFocusForScene: 1; eligibleForRecordRemoval: 1;
+2026-12-18 03:08:16.665 Df Geraet[26303:12363] [com.apple.UIKit:KeyWindow] Scene became target of keyboard event deferring environment: UIWindowScene: 0x104709b60; scene identity: com.apple.frontboard.systemappservices/FBSceneManager:sceneID%3Acom.thequartzite.geraet-default
+2026-12-18 03:08:16.672 Df Geraet[26303:12363] [com.apple.UIKit:AppLifecycle] sceneOfRecord: sceneID: sceneID:com.thequartzite.geraet-default  persistentID: 517C7D88-6252-4C9E-A887-4AF132F6080D
+2026-12-18 03:08:16.672 Df Geraet[26303:12363] [com.apple.UIKit:AppLifecycle] sceneOfRecord: sceneID: sceneID:com.thequartzite.geraet-default  persistentID: 517C7D88-6252-4C9E-A887-4AF132F6080D
+2026-12-18 03:08:16.673 Df Geraet[26303:12363] [com.apple.UIKit:InterfaceStyle] Not push traits update to screen for new style 1, <UIWindowScene: 0x104709b60> (517C7D88-6252-4C9E-A887-4AF132F6080D)
+2026-12-18 03:08:16.673 Df Geraet[26303:12363] [com.apple.UIKit:AppLifecycle] sceneOfRecord: sceneID: sceneID:com.thequartzite.geraet-default  persistentID: 517C7D88-6252-4C9E-A887-4AF132F6080D
+2026-12-18 03:08:16.674 Df Geraet[26303:12363] [com.apple.UIKit:Application] Deactivation reason removed: 12; deactivation reasons: 4128 -> 32; animating application lifecycle event: 1
+2026-12-18 03:08:16.674 Df Geraet[26303:12363] [com.apple.KeyboardArbiter:Client] Send setDeactivating: N (-DeactivationReason:SuspendedEventsOnly)
+2026-12-18 03:08:16.675 Df Geraet[26303:12363] [com.apple.UIKit:Application] Deactivation reason removed: 5; deactivation reasons: 32 -> 0; animating application lifecycle event: 0
+2026-12-18 03:08:16.676 Df Geraet[26303:12363] [com.apple.KeyboardArbiter:Client] startConnection
+2026-12-18 03:08:16.677 Df Geraet[26303:12363] [com.apple.xpc:connection] [0x105810a40] activating connection: mach=true listener=false peer=false name=com.apple.UIKit.KeyboardManagement.hosted
+2026-12-18 03:08:16.692 Df Geraet[26303:12363] [com.apple.UIKit:AppLifecycle] sceneOfRecord: sceneID: sceneID:com.thequartzite.geraet-default  persistentID: 517C7D88-6252-4C9E-A887-4AF132F6080D
+2026-12-18 03:08:16.693 Df Geraet[26303:12363] [com.apple.UIKit:AppLifecycle] sceneOfRecord: sceneID: sceneID:com.thequartzite.geraet-default  persistentID: 517C7D88-6252-4C9E-A887-4AF132F6080D
+2026-12-18 03:08:16.693 Df Geraet[26303:12363] [com.apple.KeyboardArbiter:Client] handleKeyboardChange: set currentKeyboard:N (wasKeyboard:N)
+2026-12-18 03:08:16.693 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] forceReloadInputViews
+2026-12-18 03:08:16.694 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] Reloading input views for: <Sharedandroidx.compose.ui.window.UserInputView7: 0x1047165e0; frame = (0 0; 834 1210); > force: 1
+2026-12-18 03:08:16.694 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _reloadInputViewsForKeyWindowSceneResponder: 1 force: 1, fromBecomeFirstResponder: 0 (automaticKeyboard: 1, reloadIdentifier: 0535BD47-CAA4-4F4D-A6C2-37DE7134B146)
+2026-12-18 03:08:16.694 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder: <Sharedandroidx.compose.ui.window.UserInputView7: 0x1047165e0; frame = (0 0; 834 1210); >, automaticKeyboard: 1, force: 1
+2026-12-18 03:08:16.694 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder, found custom inputView: <(null): 0x0>, customInputViewController: <(null): 0x0>
+2026-12-18 03:08:16.694 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder, found inputAccessoryView: <(null): 0x0>
+2026-12-18 03:08:16.694 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder, responderRequiresKeyboard 0 (automaticKeyboardEnabled: 1, activeInstance: <(null): 0x0>, self.isOnScreen: 0, requiresKBWhenFirstResponder: 0)
+2026-12-18 03:08:16.695 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder, useKeyboard 0 (allowsSystemInputView: 1, !inputView <(null): 0x0>, responderRequiresKeyboard 0)
+2026-12-18 03:08:16.695 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder, configuring _responderWithoutAutomaticAppearanceEnabled: <(null): 0x0> (_automaticAppearEnabled: 1)
+2026-12-18 03:08:16.695 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder, needsIVPlaceholder: 0, needsIAVPlaceholder: 0, needsInputSetWithPlaceholder: 0
+2026-12-18 03:08:16.695 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardSceneDelegate] _inputViewsForResponder returning: <<UIInputViewSet: 0x600003505080>; (empty)>
+2026-12-18 03:08:16.695 Df Geraet[26303:12363] [com.apple.UIKit:UIPeripheralHost] endPlacementForInputViewSet: <<UIInputViewSet: 0x600003505080>; (empty)> windowScene: <UIWindowScene: 0x104709b60; role: UIWindowSceneSessionRoleApplication; persistentIdentifier: 517C7D88-6252-4C9E-A887-4AF132F6080D; activationState: UISceneActivationStateForegroundActive>
+2026-12-18 03:08:16.695 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardArbiterClientLog] -[_UIRemoteKeyboards prepareToMoveKeyboard:withIAV:isIAVRelevant:showing:notifyRemote:forScene:] position: {{0, 0}, {0, 0}} visible: 0; notifyRemote: 0; isMinimized: NO
+2026-12-18 03:08:16.695 Df Geraet[26303:12363] [com.apple.UIKit:KeyboardVisualMode] Show keyboard with visual mode windowed (0)
+2026-12-18 03:08:16.697 Df Geraet[26303:1238b] [com.apple.network:] networkd_settings_read_from_file initialized networkd settings by reading plist directly
+2026-12-18 03:08:16.699 Df Geraet[26303:1238b] [com.apple.network:] networkd_settings_read_from_file initialized networkd settings by reading plist directly
+2026-12-18 03:08:16.710 Df Geraet[26303:1238b] [com.apple.CFNetwork:Default] Task <D97EF183-158C-4842-A1A3-DD9CA2E6E80F>.<1> resuming, timeouts(300.0, 604800.0) qos(0x15) voucher((null)) activity(00000000-0000-0000-0000-000000000000)
+2026-12-18 03:08:16.711 A  Geraet[26303:1238b] (CoreFoundation) Loading Preferences From User Session CFPrefsD
+2026-12-18 03:08:16.732 Df Geraet[26303:1236e] [com.apple.CFNetwork:Default] Initializing AlternativeServices Storage singleton
+2026-12-18 03:08:16.733 Df Geraet[26303:1236e] [com.apple.FileURL:default] kExcludedFromBackupXattrName set on path: /Users/runner/Library/Developer/CoreSimulator/Devices/26FEA5E7-1CC2-476A-B21B-25EA77888A99/data/Containers/Data/Application/9CA908F8-1CF7-473B-B9D0-77283D40E4FF/Library/HTTPStorages/com.thequartzite.geraet
+2026-12-18 03:08:16.760 Df Geraet[26303:1236e] [com.apple.CFNetwork:Default] Connection 0: creating secure tcp or quic connection
+2026-12-18 03:08:16.761 A  Geraet[26303:12373] (RunningBoardServices) didChangeInheritances
+2026-12-18 03:08:16.765 Df Geraet[26303:1236e] [com.apple.CFNetwork:Default] Connection 1: enabling TLS
+2026-12-18 03:08:16.765 Df Geraet[26303:1236e] [com.apple.CFNetwork:Default] Connection 1: starting, TC(0x0)
+2026-12-18 03:08:16.766 Df Geraet[26303:1236e] [com.apple.network:connection] [C1 66380959-F238-4E14-B704-FAC5E6B01D65 Hostname#16c08c31:443 quic-connection, url: https://api.github.com/repos/goose-sys-dev/Geraet/releases/latest, definite, attribution: developer, context: com.apple.CFNetwork.NSURLSession.{DAD95489-1878-4618-A4FF-92557323F738}{(null)}{Y}{2}{0x0} (private), proc: 35D7F64B-8000-3AF4-9E26-B2A9440CCB5D] start
+2026-12-18 03:08:16.766 Df Geraet[26303:1236e] [com.apple.network:connection] [C1 Hostname#16c08c31:443 initial parent-flow ((null))] event: path:start @0.000s
+2026-12-18 03:08:16.768 Df Geraet[26303:1236e] [com.apple.network:connection] [C1 Hostname#16c08c31:443 waiting parent-flow (satisfied (Path is satisfied), interface: en0)] event: path:satisfied @0.002s, uuid: 8B7EDDBB-89E7-4EC7-A85D-CB151FEA352E
+2026-12-18 03:08:16.769 Df Geraet[26303:1236e] [com.apple.network:connection] [C1 Hostname#16c08c31:443 in_progress parent-flow (satisfied (Path is satisfied), interface: en0)] event: flow:start_connect @0.002s
+2026-12-18 03:08:16.769 Df Geraet[26303:1236e] [com.apple.network:connection] nw_connection_report_state_with_handler_on_nw_queue [C1] reporting state preparing
+2026-12-18 03:08:16.773 Df Geraet[26303:1236e] [com.apple.network:connection] [C1 Hostname#16c08c31:443 in_progress parent-flow (satisfied (Path is satisfied), interface: en0)] event: flow:start_child @0.007s
+2026-12-18 03:08:16.773 Df Geraet[26303:1236e] [com.apple.network:connection] [C1.1 Hostname#16c08c31:443 initial path ((null))] event: path:start @0.007s
+2026-12-18 03:08:16.773 Df Geraet[26303:1236e] [com.apple.network:connection] [C1.1 Hostname#16c08c31:443 waiting path (satisfied (Path is satisfied), interface: en0)] event: path:satisfied @0.007s, uuid: 8B7EDDBB-89E7-4EC7-A85D-CB151FEA352E
+2026-12-18 03:08:16.773 Df Geraet[26303:1236e] [com.apple.network:connection] [C1.1 Hostname#16c08c31:443 in_progress transform (satisfied (Path is satisfied), interface: en0)] event: transform:start @0.007s
+2026-12-18 03:08:16.773 Df Geraet[26303:1236e] [com.apple.network:connection] [C1.1.1 Hostname#16c08c31:443 initial path ((null))] event: path:start @0.007s
+2026-12-18 03:08:16.774 Df Geraet[26303:1236e] [com.apple.network:connection] [C1.1.1 Hostname#16c08c31:443 waiting path (satisfied (Path is satisfied), interface: en0)] event: path:satisfied @0.008s, uuid: 9DB33F0A-E796-486A-9D6D-B5F455883182
+2026-12-18 03:08:16.775 Df Geraet[26303:1236e] [com.apple.network:connection] [C1.1.1 Hostname#16c08c31:443 in_progress resolver (satisfied (Path is satisfied), interface: en0)] event: resolver:start_dns @0.009s
+2026-12-18 03:08:16.776 Df Geraet[26303:1236e] [com.apple.CFNetwork:Default] Task <D97EF183-158C-4842-A1A3-DD9CA2E6E80F>.<1> setting up Connection 1
+2026-12-18 03:08:16.777 Df Geraet[26303:1236e] [com.apple.network:connection] nw_endpoint_resolver_update [C1.1.1 Hostname#16c08c31:443 in_progress resolver (satisfied (Path is satisfied), interface: en0)] Adding endpoint handler for IPv4#e16ee59e:443
+2026-12-18 03:08:16.777 Df Geraet[26303:1236e] [com.apple.network:connection] [C1.1.1 Hostname#16c08c31:443 in_progress resolver (satisfied (Path is satisfied), interface: en0)] event: resolver:receive_dns @0.010s
+2026-12-18 03:08:16.777 Df Geraet[26303:1236e] [com.apple.network:connection] [C1.1.1.1 IPv4#e16ee59e:443 initial path ((null))] event: path:start @0.010s
+2026-12-18 03:08:16.777 Df Geraet[26303:1236e] [com.apple.network:connection] [C1.1.1.1 IPv4#e16ee59e:443 waiting path (satisfied (Path is satisfied), interface: en0)] event: path:satisfied @0.011s, uuid: 5526CED8-F1E3-4EFC-B39E-A7518F41D09C
+2026-12-18 03:08:16.778 Df Geraet[26303:1236e] [com.apple.network:connection] [C1.1.1.1 IPv4#e16ee59e:443 in_progress socket-flow (satisfied (Path is satisfied), interface: en0)] event: flow:start_connect @0.011s
+2026-12-18 03:08:16.786 Df Geraet[26303:12373] [com.apple.CFNetwork:Default] Garbage collection for alternative services
+2026-12-18 03:08:16.808 Df Geraet[26303:12373] [com.apple.network:connection] nw_socket_handle_socket_event [C1.1.1.1:3] Socket received CONNECTED event
+2026-12-18 03:08:16.808 Df Geraet[26303:12373] [com.apple.network:connection] nw_flow_connected [C1.1.1.1 IPv4#e16ee59e:443 in_progress socket-flow (satisfied (Path is satisfied), interface: en0)] Transport protocol connected (socket)
+2026-12-18 03:08:16.809 Df Geraet[26303:12373] [com.apple.network:connection] [C1.1.1.1 IPv4#e16ee59e:443 in_progress socket-flow (satisfied (Path is satisfied), interface: en0)] event: flow:finish_transport @0.042s
+2026-12-18 03:08:16.809 Df Geraet[26303:12373] [com.apple.network:boringssl] boringssl_session_apply_protocol_options_for_transport_block_invoke(2170) [C1.1.1.1:2][0x1058676e0] TLS configured [min_version(0x0303) max_version(0x0304) name(redacted) tickets(false) false_start(false) enforce_ev(false) enforce_ats(false) ats_non_pfs_ciphersuite_allowed(false) ech(false) pqtls(false)]
+2026-12-18 03:08:16.809 Df Geraet[26303:12373] [com.apple.network:boringssl] boringssl_context_info_handler(2355) [C1.1.1.1:2][0x1058676e0] Client handshake started
+2026-12-18 03:08:16.810 Df Geraet[26303:12373] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS client enter_early_data
+2026-12-18 03:08:16.810 Df Geraet[26303:12373] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS client read_server_hello
+2026-12-18 03:08:16.824 A  Geraet[26303:12373] (RunningBoardServices) didChangeInheritances
+2026-12-18 03:08:16.830 Df Geraet[26303:12373] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS 1.3 client read_hello_retry_request
+2026-12-18 03:08:16.830 Df Geraet[26303:12373] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS 1.3 client read_server_hello
+2026-12-18 03:08:16.830 Df Geraet[26303:12373] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS 1.3 client read_encrypted_extensions
+2026-12-18 03:08:16.831 Df Geraet[26303:12373] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS 1.3 client read_certificate_request
+2026-12-18 03:08:16.831 Df Geraet[26303:12373] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS 1.3 client read_server_certificate
+2026-12-18 03:08:16.831 Df Geraet[26303:12373] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS 1.3 client read_server_certificate_verify
+2026-12-18 03:08:16.832 Df Geraet[26303:12373] [com.apple.network:boringssl] boringssl_context_evaluate_trust_async(1819) [C1.1.1.1:2][0x1058676e0] Performing external trust evaluation
+2026-12-18 03:08:16.832 A  Geraet[26303:12373] (Security) SecKeyCopyPublicBytes
+2026-12-18 03:08:16.832 A  Geraet[26303:12373] (Security) SecKeyCopyAttributes
+2026-12-18 03:08:16.832 A  Geraet[26303:12373] (Security) SecKeyCopyPublicBytes
+2026-12-18 03:08:16.832 Df Geraet[26303:12373] [com.apple.network:boringssl] boringssl_context_evaluate_trust_async_external(1804) [C1.1.1.1:2][0x1058676e0] Asyncing for external verify block
+2026-12-18 03:08:16.837 Df Geraet[26303:12373] [com.apple.CFNetwork:Default] Connection 1: asked to evaluate TLS Trust
+2026-12-18 03:08:16.840 Df Geraet[26303:12373] [com.apple.CFNetwork:Default] Task <D97EF183-158C-4842-A1A3-DD9CA2E6E80F>.<1> auth completion disp=1 cred=0x0
+2026-12-18 03:08:16.841 Df Geraet[26303:12373] [com.apple.securityd:trust] (Trust 0x6000035014a0) No pending evals, starting
+2026-12-18 03:08:16.841 A  Geraet[26303:12373] (Security) SecTrustEvaluateIfNecessaryFastAsync
+2026-12-18 03:08:16.841 Df Geraet[26303:12373] [com.apple.securityd:keychain] System Keychain Always Supported set via feature flag to disabled
+2026-12-18 03:08:16.842 Df Geraet[26303:12373] [com.apple.xpc:connection] [0x600003d24000] activating connection: mach=true listener=false peer=false name=com.apple.trustd
+2026-12-18 03:08:16.842 Df Geraet[26303:12373] [com.apple.xpc:connection] [0x600003d21c20] activating connection: mach=true listener=false peer=false name=com.apple.trustd
+2026-12-18 03:08:16.843 Df Geraet[26303:12373] [com.apple.securityd:trust] (Trust 0x6000035014a0) Completed async eval kickoff
+2026-12-18 03:08:16.854 Df Geraet[26303:1236e] [com.apple.securityd:trust] (Trust 0x6000035014a0) trustd returned 4
+2026-12-18 03:08:16.854 Df Geraet[26303:1236e] [com.apple.CFNetwork:Default] System Trust Evaluation yielded status(0)
+2026-12-18 03:08:16.854 Df Geraet[26303:1236e] [com.apple.securityd:trust] (Trust 0x600003505290) No pending evals, starting
+2026-12-18 03:08:16.854 A  Geraet[26303:1236e] (Security) SecTrustEvaluateIfNecessaryFastAsync
+2026-12-18 03:08:16.855 Df Geraet[26303:1236e] [com.apple.xpc:connection] [0x600003d21d10] activating connection: mach=true listener=false peer=false name=com.apple.trustd
+2026-12-18 03:08:16.856 Df Geraet[26303:1236e] [com.apple.securityd:trust] (Trust 0x600003505290) Completed async eval kickoff
+2026-12-18 03:08:16.856 Df Geraet[26303:1236e] [com.apple.xpc:connection] [0x600003d21c20] invalidated because the current process cancelled the connection by calling xpc_connection_cancel()
+2026-12-18 03:08:16.861 Df Geraet[26303:1236f] [com.apple.securityd:trust] (Trust 0x600003505290) trustd returned 4
+2026-12-18 03:08:16.861 Df Geraet[26303:1236f] [com.apple.CFNetwork:Default] Connection 1: TLS Trust result 0
+2026-12-18 03:08:16.861 Df Geraet[26303:1236f] [com.apple.network:boringssl] boringssl_context_evaluate_trust_async_external_block_invoke_3(1760) [C1.1.1.1:2][0x1058676e0] Returning from external verify block with result: true
+2026-12-18 03:08:16.861 Df Geraet[26303:1236f] [com.apple.network:boringssl] boringssl_context_certificate_verify_callback(1981) [C1.1.1.1:2][0x1058676e0] Certificate verification result: OK
+2026-12-18 03:08:16.862 Df Geraet[26303:1236f] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS 1.3 client read_server_finished
+2026-12-18 03:08:16.862 Df Geraet[26303:1236f] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS 1.3 client send_end_of_early_data
+2026-12-18 03:08:16.862 Df Geraet[26303:1236f] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS 1.3 client send_client_encrypted_extensions
+2026-12-18 03:08:16.862 Df Geraet[26303:1236f] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS 1.3 client send_client_certificate
+2026-12-18 03:08:16.862 Df Geraet[26303:1236f] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS 1.3 client complete_second_flight
+2026-12-18 03:08:16.862 Df Geraet[26303:1236f] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS 1.3 client done
+2026-12-18 03:08:16.862 Df Geraet[26303:1236f] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS client finish_client_handshake
+2026-12-18 03:08:16.863 Df Geraet[26303:1236f] [com.apple.network:boringssl] boringssl_context_info_handler(2372) [C1.1.1.1:2][0x1058676e0] Client handshake state: TLS client done
+2026-12-18 03:08:16.863 Df Geraet[26303:1236f] [com.apple.network:boringssl] boringssl_context_info_handler(2361) [C1.1.1.1:2][0x1058676e0] Client handshake done
+2026-12-18 03:08:16.864 A  Geraet[26303:1236f] (Security) SecKeyCopyPublicBytes
+2026-12-18 03:08:16.864 A  Geraet[26303:1236f] (Security) SecKeyCopyAttributes
+2026-12-18 03:08:16.864 A  Geraet[26303:1236f] (Security) SecKeyCopyPublicBytes
+2026-12-18 03:08:16.864 Df Geraet[26303:1236f] [com.apple.network:boringssl] nw_protocol_boringssl_signal_connected(754) [C1.1.1.1:2][0x1058676e0] TLS connected [version(0x0304) ciphersuite(TLS_AES_128_GCM_SHA256) group(0x001d) signature_alg(0x0403) alpn(h2) resumed(0) offered_ticket(0) false_started(0) ocsp_received(0) sct_received(0) connect_time(55ms) flight_time(22ms) rtt(21ms) write_stalls(0) read_stalls(2)]
+2026-12-18 03:08:16.864 Df Geraet[26303:1236f] [com.apple.network:connection] nw_flow_connected [C1.1.1.1 IPv4#e16ee59e:443 in_progress socket-flow (satisfied (Path is satisfied), interface: en0)] Output protocol connected (CFNetworkConnection-2309063857)
+2026-12-18 03:08:16.865 Df Geraet[26303:1236f] [com.apple.network:connection] [C1.1.1.1 IPv4#e16ee59e:443 ready socket-flow (satisfied (Path is satisfied), interface: en0)] event: flow:child_finish_connect @0.099s
+2026-12-18 03:08:16.865 Df Geraet[26303:1236f] [com.apple.network:connection] [C1.1.1 Hostname#16c08c31:443 ready resolver (satisfied (Path is satisfied), interface: en0)] event: flow:child_finish_connect @0.099s
+2026-12-18 03:08:16.865 Df Geraet[26303:1236f] [com.apple.network:connection] [C1.1 Hostname#16c08c31:443 ready transform (satisfied (Path is satisfied), interface: en0)] event: flow:child_finish_connect @0.099s
+2026-12-18 03:08:16.866 Df Geraet[26303:1236f] [com.apple.network:connection] [C1.1.1.1 IPv4#e16ee59e:443 ready socket-flow (satisfied (Path is satisfied), interface: en0)] event: flow:changed_viability @0.099s
+2026-12-18 03:08:16.866 Df Geraet[26303:1236f] [com.apple.network:connection] [C1.1.1 Hostname#16c08c31:443 ready resolver (satisfied (Path is satisfied), interface: en0)] event: flow:changed_viability @0.099s
+2026-12-18 03:08:16.866 Df Geraet[26303:1236f] [com.apple.network:connection] [C1.1 Hostname#16c08c31:443 ready transform (satisfied (Path is satisfied), interface: en0)] event: flow:changed_viability @0.100s
+2026-12-18 03:08:16.866 Df Geraet[26303:1236f] [com.apple.network:connection] nw_flow_connected [C1 IPv4#e16ee59e:443 in_progress parent-flow (satisfied (Path is satisfied), interface: en0)] Output protocol connected (endpoint_flow)
+2026-12-18 03:08:16.867 Df Geraet[26303:1236f] [com.apple.network:connection] [C1 IPv4#e16ee59e:443 ready parent-flow (satisfied (Path is satisfied), interface: en0)] event: flow:finish_connect @0.100s
+2026-12-18 03:08:16.867 Df Geraet[26303:1236f] [com.apple.network:connection] nw_connection_report_state_with_handler_on_nw_queue [C1] reporting state ready
+2026-12-18 03:08:16.867 Df Geraet[26303:1236f] [com.apple.network:connection] [C1 IPv4#e16ee59e:443 ready parent-flow (satisfied (Path is satisfied), interface: en0)] event: flow:changed_viability @0.100s
+2026-12-18 03:08:16.868 Df Geraet[26303:1236f] [com.apple.network:connection] nw_connection_send_viability_changed_on_nw_queue [C1] viability_changed_handler(true)
+2026-12-18 03:08:16.868 Df Geraet[26303:1236f] [com.apple.xpc:connection] [0x600003d21d10] invalidated because the current process cancelled the connection by calling xpc_connection_cancel()
+2026-12-18 03:08:16.868 Df Geraet[26303:1236f] [com.apple.CFNetwork:Default] Connection 1: connected successfully
+2026-12-18 03:08:16.868 Df Geraet[26303:1236f] [com.apple.CFNetwork:Default] Connection 1: TLS handshake complete
+2026-12-18 03:08:16.868 Df Geraet[26303:1236f] [com.apple.CFNetwork:Default] Connection 1: ready C(N) E(N)
+2026-12-18 03:08:16.869 Df Geraet[26303:1236f] [com.apple.network:connection] [C1] event: client:connection_reused @0.103s
+2026-12-18 03:08:16.870 Df Geraet[26303:1236f] [com.apple.CFNetwork:Default] Task <D97EF183-158C-4842-A1A3-DD9CA2E6E80F>.<1> now using Connection 1
+2026-12-18 03:08:16.872 Df Geraet[26303:1236f] [com.apple.CFNetwork:Default] Connection 1: received viability advisory(Y)
+2026-12-18 03:08:16.873 Df Geraet[26303:1236f] [com.apple.CFNetwork:Default] Task <D97EF183-158C-4842-A1A3-DD9CA2E6E80F>.<1> sent request, body N 0
+2026-12-18 03:08:16.938 A  Geraet[26303:1236e] (RunningBoardServices) didChangeInheritances
+2026-12-18 03:08:17.027 Df Geraet[26303:12375] [com.apple.CFNetwork:Default] Task <D97EF183-158C-4842-A1A3-DD9CA2E6E80F>.<1> received response, status 200 content U
+2026-12-18 03:08:17.027 Df Geraet[26303:12375] [com.apple.CFNetwork:Default] Task <D97EF183-158C-4842-A1A3-DD9CA2E6E80F>.<1> done using Connection 1
+2026-12-18 03:08:17.027 Df Geraet[26303:12375] [com.apple.network:connection] [C1] event: client:connection_idle @0.260s
+2026-12-18 03:08:17.027 Df Geraet[26303:12375] [com.apple.CFNetwork:Default] Task <D97EF183-158C-4842-A1A3-DD9CA2E6E80F>.<1> response ended
+2026-12-18 03:08:17.157 Df Geraet[26303:12375] [com.apple.CFNetwork:Summary] Task <D97EF183-158C-4842-A1A3-DD9CA2E6E80F>.<1> summary for task success {transaction_duration_ms=427, response_status=200, connection=1, protocol="h2", domain_lookup_duration_ms=1, connect_duration_ms=89, secure_connection_duration_ms=55, private_relay=false, request_start_ms=142, request_duration_ms=0, response_start_ms=296, response_duration_ms=0, request_bytes=160, request_throughput_kbps=208, response_bytes=2528, response_throughput_kbps=6496, cache_hit=false}
+2026-12-18 03:08:17.158 Df Geraet[26303:12375] [com.apple.CoreAnalytics:client] No XPC connection in Simulator
+2026-12-18 03:08:17.158 Df Geraet[26303:12375] [com.apple.CFNetwork:Default] Task <D97EF183-158C-4842-A1A3-DD9CA2E6E80F>.<1> finished successfully
+2026-12-18 03:08:17.721 Df Geraet[26303:12363] [com.apple.network:activity] <nw_activity 50:1 [39843130-90BE-4991-90B8-D048B266EC2E] (global parent) (reporting strategy default) complete (reason success)> complete with reason 2 (success), duration 2908ms
+2026-12-18 03:08:17.721 Df Geraet[26303:12363] [com.apple.network:activity] <nw_activity 50:2 [214D6DDE-2AF6-46CC-84FA-C2CDF7D416BC] (reporting strategy default) complete (reason success)> complete with reason 2 (success), duration 2901ms
+2026-12-18 03:08:17.721 Df Geraet[26303:12363] [com.apple.network:activity] Unsetting the global parent activity <nw_activity 50:1 [39843130-90BE-4991-90B8-D048B266EC2E] (global parent) (reporting strategy default) complete (reason success)>
+2026-12-18 03:08:17.721 Df Geraet[26303:12363] [com.apple.network:activity] Unset the global parent activity
+2026-12-18 03:08:17.877 Df Geraet[26303:12363] [com.apple.xpc:connection] [0x600003d21fe0] activating connection: mach=false listener=false peer=false name=com.apple.MTLCompilerService
+2026-12-18 03:08:18.168 A  Geraet[26303:12363] (Metal) compiling shader
+2026-12-18 03:08:18.892 Df MTLCompilerService[26312:123bf] (MTLCompiler) Compilation BEGIN (ParentProcessName=Geraet_26303) Build request: MTLBuildLibraryFromSourceToArchive - source
+2026-12-18 03:08:19.320 Df MTLCompilerService[26312:123bf] (MTLCompiler) Compilation SUCCESS (ParentProcessName=Geraet_26303) (TYPE=MTLBuildLibraryFromSourceToArchive - source): Time 427.044666 ms
+2026-12-18 03:08:19.325 A  Geraet[26303:12363] (Metal) compiling shader
+2026-12-18 03:08:19.325 Df MTLCompilerService[26312:123d7] (MTLCompiler) Compilation BEGIN (ParentProcessName=Geraet_26303) Build request: MTLBuildLibraryFromSourceToArchive - source
+2026-12-18 03:08:19.393 Df MTLCompilerService[26312:123d7] (MTLCompiler) Compilation SUCCESS (ParentProcessName=Geraet_26303) (TYPE=MTLBuildLibraryFromSourceToArchive - source): Time 68.314416 ms
+2026-12-18 03:08:19.394 A  Geraet[26303:12363] (Metal) compiling shader
+2026-12-18 03:08:19.395 Df MTLCompilerService[26312:123d7] (MTLCompiler) Compilation BEGIN (ParentProcessName=Geraet_26303) Build request: MTLBuildFunctions - pipeline
+2026-12-18 03:08:19.474 Df MTLCompilerService[26312:123d7] (MTLCompiler) Compilation SUCCESS (ParentProcessName=Geraet_26303) (TYPE=MTLBuildFunctions - pipeline): Time 78.868833 ms
+2026-12-18 03:08:19.476 A  Geraet[26303:12363] (Metal) compiling shader
+2026-12-18 03:08:19.476 Df MTLCompilerService[26312:123bf] (MTLCompiler) Compilation BEGIN (ParentProcessName=Geraet_26303) Build request: MTLBuildFunctions - pipeline
+2026-12-18 03:08:19.477 Df MTLCompilerService[26312:123bf] (MTLCompiler) Compilation SUCCESS (ParentProcessName=Geraet_26303) (TYPE=MTLBuildFunctions - pipeline): Time 1.198458 ms
+2026-12-18 03:08:34.785 Df log[26884:0] [com.apple.log:] log run noninteractively, parent: 4939 (launchd_sim), args: 'log' 'show' '--last' '5m' '--predicate' 'process CONTAINS "Geraet" OR eventMessage CONTAINS "Geraet"' '--style' 'compact'

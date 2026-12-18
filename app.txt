@@ -1,0 +1,93 @@
+total 138104
+-rwxr-xr-x   1 runner  staff     16752 Dec 18 02:58 __preview.dylib
+drwxr-xr-x  11 runner  staff       352 Dec 18 02:58 .
+drwxr-xr-x@  5 runner  staff       160 Dec 18 02:58 ..
+-rw-r--r--   1 runner  staff      5640 Dec 18 02:58 AppIcon60x60@2x.png
+-rw-r--r--   1 runner  staff      7507 Dec 18 02:58 AppIcon76x76@2x~ipad.png
+-rw-r--r--   1 runner  staff     52415 Dec 18 02:58 Assets.car
+drwxr-xr-x   3 runner  staff        96 Dec 18 02:58 compose-resources
+-rwxr-xr-x   1 runner  staff     39464 Dec 18 02:58 Geraet
+-rwxr-xr-x   1 runner  staff  70569168 Dec 18 02:58 Geraet.debug.dylib
+-rw-r--r--   1 runner  staff      1882 Dec 18 02:58 Info.plist
+-rw-r--r--   1 runner  staff         8 Dec 18 02:58 PkgInfo
+
+{
+  "BuildMachineOSBuild" => "24H241"
+  "CADisableMinimumFrameDurationOnPhone" => 1
+  "CFBundleDevelopmentRegion" => "en"
+  "CFBundleDisplayName" => "Gerät"
+  "CFBundleExecutable" => "Geraet"
+  "CFBundleIcons" => {
+    "CFBundlePrimaryIcon" => {
+      "CFBundleIconFiles" => [
+        0 => "AppIcon60x60"
+      ]
+      "CFBundleIconName" => "AppIcon"
+    }
+  }
+  "CFBundleIcons~ipad" => {
+    "CFBundlePrimaryIcon" => {
+      "CFBundleIconFiles" => [
+        0 => "AppIcon60x60"
+        1 => "AppIcon76x76"
+      ]
+      "CFBundleIconName" => "AppIcon"
+    }
+  }
+  "CFBundleIdentifier" => "com.thequartzite.geraet"
+  "CFBundleInfoDictionaryVersion" => "6.0"
+  "CFBundleName" => "Gerät"
+  "CFBundlePackageType" => "APPL"
+  "CFBundleShortVersionString" => "2.5.1"
+  "CFBundleSupportedPlatforms" => [
+    0 => "iPhoneSimulator"
+  ]
+  "CFBundleVersion" => "20"
+  "DTCompiler" => "com.apple.compilers.llvm.clang.1_0"
+  "DTPlatformBuild" => "22F76"
+  "DTPlatformName" => "iphonesimulator"
+  "DTPlatformVersion" => "18.5"
+  "DTSDKBuild" => "22F76"
+  "DTSDKName" => "iphonesimulator18.5"
+  "DTXcode" => "1640"
+  "DTXcodeBuild" => "16F6"
+  "LSRequiresIPhoneOS" => 1
+  "LSSupportsOpeningDocumentsInPlace" => 1
+  "MinimumOSVersion" => "16.0"
+  "NSAppTransportSecurity" => {
+    "NSAllowsArbitraryLoads" => 1
+    "NSAllowsLocalNetworking" => 1
+  }
+  "NSLocalNetworkUsageDescription" => "Gerät connects to ComfyUI on your PC when you use the local engine."
+  "NSPhotoLibraryAddUsageDescription" => "Gerät saves the images you generate to your photo library."
+  "UIDeviceFamily" => [
+    0 => 1
+    1 => 2
+  ]
+  "UIFileSharingEnabled" => 1
+  "UILaunchScreen" => {
+    "UIColorName" => "LaunchBackground"
+  }
+  "UIRequiresFullScreen" => 0
+  "UISupportedInterfaceOrientations" => [
+    0 => "UIInterfaceOrientationPortrait"
+    1 => "UIInterfaceOrientationLandscapeLeft"
+    2 => "UIInterfaceOrientationLandscapeRight"
+  ]
+  "UISupportedInterfaceOrientations~ipad" => [
+    0 => "UIInterfaceOrientationPortrait"
+    1 => "UIInterfaceOrientationPortraitUpsideDown"
+    2 => "UIInterfaceOrientationLandscapeLeft"
+    3 => "UIInterfaceOrientationLandscapeRight"
+  ]
+}
+
+Executable=/Users/runner/work/Geraet/Geraet/build/sim/Build/Products/Debug-iphonesimulator/Geraet.app/Geraet
+Identifier=Geraet
+Format=app bundle with Mach-O thin (arm64)
+CodeDirectory v=20400 size=415 flags=0x20002(adhoc,linker-signed) hashes=10+0 location=embedded
+Signature=adhoc
+Info.plist=not bound
+TeamIdentifier=not set
+Sealed Resources=none
+Internal requirements=none
