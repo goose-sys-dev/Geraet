@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.6.0
+- **Android: Outbreak** (the new **Game** tab). A turn-based survival game: werewolves and dragons are loose in town, and their bite is catching.
+  - **Survivors:** pick from nine adults, each with their own stats and ability.
+  - **Your turn:** move between rooms, search them, lock doors, fight back, recruit followers, and work on the 5 bus locks to escape.
+  - **Infection:** every hit fills your infection bar. When it fills, you change, through four stages, until you're a werewolf or a dragon yourself.
+  - **Events:** monster gas, supply drops, blackouts, full moons and new monsters keep things tense.
+  - **Pictures:** NovelAI draws each survivor and each of their transformation stages as they happen, using Precise Reference so they stay recognisable. You can turn this off.
+  - **Story:** the story AI can narrate every round, and **Continue it in the Story tab** turns the run into a story.
+- The PC and iPad versions of Outbreak come later.
+
 ## 2.5.1
 - Android/iPad: the tag browser's **Add** button no longer hides behind the navigation bar. It's also at the top next to Close as soon as you pick a tag. The scenario browser keeps clear of the system bars too.
 

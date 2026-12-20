@@ -64,10 +64,11 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "2.5.1"
+VERSION = "2.6.0"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
+    ("2.6.0", ["Android: Outbreak, a turn-based survival game about a werewolf and dragon infection (Game tab)"]),
     ("2.5.1", ["Android/iPad: the tag browser's Add button no longer hides behind the navigation bar"]),
     ("2.5.0", ["Tag browser (Tags… by the prompt): art styles, mediums and artists, with how often each is used",
                "Tag suggestions fill in from Danbooru when NovelAI suggests few; type artist: to look up artists"]),
