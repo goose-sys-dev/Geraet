@@ -46,8 +46,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
+/** Outbreak is Android-only for now (the PC and iPad versions come later). */
+fun visibleScreens() = Screen.entries.filter { it != Screen.OUTBREAK || platform.name == "Android" }
+
 enum class Screen(val title: String, val key: String) {
-    IMAGES("Images", "F1"), STORY("Story", "F2"), CHAT("Chat", "F3"), STITCH("Stitch", "F4"), THREE_D("3D", "F5"), SETTINGS("Settings", "⚙")
+    IMAGES("Images", "F1"), STORY("Story", "F2"), CHAT("Chat", "F3"), STITCH("Stitch", "F4"), THREE_D("3D", "F5"), OUTBREAK("Outbreak", "F6"), SETTINGS("Settings", "⚙")
 }
 
 /** First things to do when the app opens (both platforms). */
@@ -80,6 +83,7 @@ fun GeraetApp(app: AppState, start: Screen? = null, skipBoot: Boolean = false) {
                                 Screen.CHAT -> ChatScreen(app, wide)
                                 Screen.STITCH -> StitchScreen(app, wide)
                                 Screen.THREE_D -> ThreeDScreen(app, wide)
+                                Screen.OUTBREAK -> if (platform.name == "Android") OutbreakScreen(app, wide) else ThreeDScreen(app, wide)
                                 Screen.SETTINGS -> SettingsScreen(app)
                             }
                         }
@@ -126,7 +130,7 @@ private fun BlinkCursor() {
 private fun Rail(current: Screen, onPick: (Screen) -> Unit) {
     val p = LocalPalette.current
     NavigationRail(containerColor = p.panel) {
-        Screen.entries.forEach { s ->
+        visibleScreens().forEach { s ->
             NavigationRailItem(
                 selected = s == current, onClick = { onPick(s) },
                 icon = { Text(if (p.retro) "[${s.key}]" else s.key, style = MaterialTheme.typography.labelLarge) },
@@ -144,7 +148,7 @@ private fun Rail(current: Screen, onPick: (Screen) -> Unit) {
 private fun BottomNav(current: Screen, onPick: (Screen) -> Unit) {
     val p = LocalPalette.current
     NavigationBar(containerColor = p.panel, tonalElevation = 0.dp, modifier = Modifier.height(64.dp)) {
-        Screen.entries.forEach { s ->
+        visibleScreens().forEach { s ->
             NavigationBarItem(
                 selected = s == current, onClick = { onPick(s) },
                 icon = { Text(p.tab(s.title),
