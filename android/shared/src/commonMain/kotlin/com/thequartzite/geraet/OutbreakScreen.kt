@@ -103,7 +103,14 @@ private fun Stepper(label: String, value: Int, range: IntRange, onChange: (Int) 
 private fun OutbreakSetup(app: AppState, wide: Boolean) {
     val o = app.outbreak
     val p = LocalPalette.current
+    @Suppress("UNUSED_VARIABLE") val cv = o.castVersion
     val t = Cast.byId[o.chosen] ?: Cast.templates[0]
+    var editing by remember { mutableStateOf<Template?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    var zoom by remember { mutableStateOf(false) }
+    if (creating) CharacterEditor(app, null) { id -> creating = false; id?.let { o.chosen = it; o.savePrefs() } }
+    editing?.let { e -> CharacterEditor(app, e) { id -> editing = null; id?.let { o.chosen = it; o.savePrefs() } } }
+    if (zoom) StageZoom(app, t.id, t.path.ifBlank { "werewolf" }, 0) { zoom = false }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(headingText("Choose your survivor", p), color = if (p.retro) p.text else p.accent, fontWeight = FontWeight.Bold, fontSize = 24.sp)
         Dim("Werewolves and dragons are loose in town and their bite is catching. Open the 5 bus locks at the Bus Depot and escape " +
@@ -119,6 +126,17 @@ private fun OutbreakSetup(app: AppState, wide: Boolean) {
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1)
                 }
             }
+            item {
+                Box(Modifier.width(118.dp).aspectRatio(0.62f).border(1.dp, p.faint).clickable { creating = true },
+                    contentAlignment = Alignment.Center) {
+                    Text("+\nNew character", color = p.accent, fontWeight = FontWeight.Bold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GhostButton("View stages", { zoom = true }, Modifier.weight(1f))
+            GhostButton(if (t.custom) "Edit" else "Copy & edit", { editing = t }, Modifier.weight(1f))
         }
         Text(t.name, color = p.bright, fontWeight = FontWeight.Bold, fontSize = 26.sp)
         Text(t.role, color = Color(0xFFF7C332), style = MaterialTheme.typography.titleMedium)
@@ -240,7 +258,9 @@ private fun YouCard(o: OutbreakState, g: Outbreak, wide: Boolean) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.width(if (wide) 170.dp else 120.dp)) {
             Text("Stage ${me.stage}", color = p.dim, style = MaterialTheme.typography.labelSmall)
-            Portrait(o.picture(me), me.name, Modifier.fillMaxWidth().aspectRatio(0.68f), key in o.art.queued)
+            var zoom by remember { mutableStateOf(false) }
+            Portrait(o.picture(me), me.name, Modifier.fillMaxWidth().aspectRatio(0.68f).clickable { zoom = true }, key in o.art.queued)
+            if (zoom) StageZoom(AppState.get(), me.template!!, me.path, me.stage) { zoom = false }
             // infection bar
             Box(Modifier.fillMaxWidth().height(10.dp).background(Color(0xFF221B2A))) {
                 Box(Modifier.fillMaxWidth(me.infection.coerceIn(0, 100) / 100f).height(10.dp).background(Color(0xFFE45FC4)))

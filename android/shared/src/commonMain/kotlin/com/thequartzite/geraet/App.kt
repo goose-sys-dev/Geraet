@@ -47,10 +47,10 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 /** Outbreak is Android-only for now (the PC and iPad versions come later). */
-fun visibleScreens() = Screen.entries.filter { it != Screen.OUTBREAK || platform.name == "Android" }
+fun visibleScreens() = Screen.entries.filter { (it != Screen.OUTBREAK && it != Screen.TRANSFORM) || platform.name == "Android" }
 
 enum class Screen(val title: String, val key: String, val short: String = title) {
-    IMAGES("Images", "F1"), STORY("Story", "F2"), CHAT("Chat", "F3"), STITCH("Stitch", "F4"), THREE_D("3D", "F5"), OUTBREAK("Outbreak", "F6", "Game"), SETTINGS("Settings", "⚙", "More")
+    IMAGES("Images", "F1"), STORY("Story", "F2"), CHAT("Chat", "F3"), STITCH("Stitch", "F4"), THREE_D("3D", "F5"), OUTBREAK("Outbreak", "F6", "Game"), TRANSFORM("Transform", "F7", "TF"), SETTINGS("Settings", "⚙", "More")
 }
 
 /** First things to do when the app opens (both platforms). */
@@ -84,6 +84,7 @@ fun GeraetApp(app: AppState, start: Screen? = null, skipBoot: Boolean = false) {
                                 Screen.STITCH -> StitchScreen(app, wide)
                                 Screen.THREE_D -> ThreeDScreen(app, wide)
                                 Screen.OUTBREAK -> if (platform.name == "Android") OutbreakScreen(app, wide) else ThreeDScreen(app, wide)
+                                Screen.TRANSFORM -> if (platform.name == "Android") TransformScreen(app, wide) else ThreeDScreen(app, wide)
                                 Screen.SETTINGS -> SettingsScreen(app)
                             }
                         }

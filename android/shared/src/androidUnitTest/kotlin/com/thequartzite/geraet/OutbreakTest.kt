@@ -71,4 +71,28 @@ class OutbreakTest {
         assertTrue(g.isLocked(g.player.room, lock.to))
         assertTrue(g.actions().none { it is Outbreak.Action.Move && it.to == lock.to })
     }
+
+    @Test fun staleTapsAreIgnored() {
+        val g = Outbreak.new("marion", 4, 0, 0, kotlin.random.Random(3))
+        val lock = g.actions().first { it.kind == "lock" } as Outbreak.Action.Lock
+        g.play(lock)
+        val round = g.round
+        g.play(lock)            // tapped twice: must not throw or take a turn
+        assertTrue(g.round == round)
+        g.play(Outbreak.Action.Lock("nowhere", "Lock somewhere"))
+        assertTrue(g.round == round)
+    }
+
+    @Test fun customCharacters() {
+        val t = Template("ctest", "Kit", "Firefighter", "officer", "x", 3, 2, 2, 3, "adult man, 40s", Cast.startItems("officer"), true, "dragon")
+        val back = Template.from(t.json())!!
+        assertTrue(back.name == "Kit" && back.path == "dragon" && back.custom && back.attack == 3)
+        Cast.custom += back
+        try {
+            val g = Outbreak.new("ctest", 5, 1, 1, kotlin.random.Random(9))
+            assertTrue(g.player.template == "ctest" && g.player.path == "dragon")
+            val g2 = Outbreak.fromJson(g.json())
+            assertTrue(g2.player.name == "Kit")
+        } finally { Cast.custom.removeAll { it.id == "ctest" } }
+    }
 }

@@ -74,10 +74,44 @@ object Items {
 // ---------------------------------------------------------------------------- survivors
 
 class Template(val id: String, val name: String, val role: String, val ability: String, val abilityText: String,
-               val attack: Int, val dodge: Int, val speed: Int, val charisma: Int, val looks: String, val start: List<String> = emptyList())
+               val attack: Int, val dodge: Int, val speed: Int, val charisma: Int, val looks: String, val start: List<String> = emptyList(),
+               val custom: Boolean = false, val path: String = "") {
+    fun json() = buildJsonObject {
+        put("id", id); put("name", name); put("role", role); put("ability", ability); put("attack", attack); put("dodge", dodge)
+        put("speed", speed); put("charisma", charisma); put("looks", looks); put("path", path)
+    }
+    companion object {
+        fun from(o: JsonObject): Template? {
+            fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull ?: ""
+            fun i(k: String) = ((o[k] as? JsonPrimitive)?.intOrNull ?: 2).coerceIn(1, 5)
+            val id = s("id").ifBlank { return null }
+            val ab = Cast.abilities.firstOrNull { it.first == s("ability") } ?: Cast.abilities.last()
+            return Template(id, s("name").ifBlank { "Survivor" }, s("role").ifBlank { "Survivor" }, ab.first, ab.second,
+                i("attack"), i("dodge"), i("speed"), i("charisma"), s("looks"), Cast.startItems(ab.first), true, s("path"))
+        }
+    }
+}
 
 object Cast {
-    val templates = listOf(
+    /** abilities a custom character can take (id → what it does) */
+    val abilities = listOf(
+        "nurse" to "Pills and med kits work half again as well on them.",
+        "mechanic" to "Opens bus locks in half the time.",
+        "officer" to "Starts with a shotgun. Hits harder with followers beside them.",
+        "pastor" to "Monsters in their room sometimes hesitate instead of attacking.",
+        "chemist" to "Always finds pills in the Pharmacy and Clinic.",
+        "farmer" to "Starts with an axe. Tough: monster hits infect them less.",
+        "runner" to "Too quick to pin down.",
+        "charmer" to "Leads 3 followers instead of 2.",
+        "teacher" to "Recruiting is much easier for them.",
+        "none" to "No special ability.",
+    )
+    fun startItems(ability: String) = when (ability) { "officer" -> listOf("shotgun"); "farmer" -> listOf("axe"); "mechanic" -> listOf("crowbar"); "nurse" -> listOf("pills"); else -> emptyList() }
+    /** characters you've made (loaded and saved by the app) */
+    val custom = mutableListOf<Template>()
+    val templates get() = builtin + custom
+    val byId get() = templates.associateBy { it.id }
+    val builtin = listOf(
         Template("marion", "Marion", "Nurse", "nurse", "Pills and med kits work half again as well on her.",
             2, 2, 2, 3, "adult woman, 30s, short auburn hair, freckles, light blue nurse scrubs, cardigan, sneakers", listOf("pills")),
         Template("dev", "Dev", "Mechanic", "mechanic", "Opens bus locks in half the time and picks door locks.",
@@ -97,7 +131,6 @@ object Cast {
         Template("owen", "Owen", "Teacher", "teacher", "Calm and persuasive: recruiting is much easier for him.",
             2, 2, 2, 3, "adult man, mid 30s, black, short hair, neat beard, glasses, tweed blazer, sweater vest, chinos"),
     )
-    val byId = templates.associateBy { it.id }
 }
 
 // ---------------------------------------------------------------------------- stages
@@ -204,9 +237,9 @@ class Outbreak(val playerId: String) {
             g.rnd = rnd
             val others = Cast.templates.filter { it.id != playerTemplate }.shuffled(rnd).take((survivors - 1).coerceIn(0, 8))
             val starts = Town.rooms.filter { it.id != "depot" && it.id != "cemetery" }.map { it.id }.shuffled(rnd)
-            val chosen = listOf(Cast.byId[playerTemplate]!!) + others
+            val chosen = listOf(Cast.byId[playerTemplate] ?: Cast.builtin[0]) + others
             chosen.forEachIndexed { i, t ->
-                g.actors += Actor("s_${t.id}", "survivor", t.name, t.id, if (rnd.nextBoolean()) "werewolf" else "dragon",
+                g.actors += Actor("s_${t.id}", "survivor", t.name, t.id, t.path.ifBlank { if (rnd.nextBoolean()) "werewolf" else "dragon" },
                     if (i == 0) "square" else starts[i % starts.size], t.attack, t.dodge, t.speed, t.charisma).apply { items += t.start }
             }
             repeat(werewolves.coerceIn(0, 6)) { n ->
@@ -314,8 +347,12 @@ class Outbreak(val playerId: String) {
     }
 
     // ---- a full round: the player's action, then everyone else
+    /** Is this (possibly stale, e.g. a double tap) action still on offer right now? */
+    fun stillValid(a: Action) = actions().any { it.kind == a.kind && it.label.substringBefore(" (") == a.label.substringBefore(" (") }
+
     fun play(action: Action) {
         if (over != null) return
+        if (!stillValid(action)) return
         roundLog.clear()
         banner = null
         val p = player
@@ -344,12 +381,12 @@ class Outbreak(val playerId: String) {
                 describeRoom(p)
             }
             is Action.Lock -> {
-                val door = Town.door(p.room, a.to)!!
+                val door = Town.door(p.room, a.to) ?: return
                 locked[door.key] = 3
                 say("${you(p)} lock${s(p)} the door to ${Town.byId[a.to]!!.name}.")
             }
             is Action.Unlock -> {
-                val door = Town.door(p.room, a.to)!!
+                val door = Town.door(p.room, a.to) ?: return
                 locked[door.key] = 0
                 say("${you(p)} unlock${s(p)} the door to ${Town.byId[a.to]!!.name}.")
             }
