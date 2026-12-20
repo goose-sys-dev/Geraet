@@ -187,7 +187,7 @@ private fun OutbreakGame(app: AppState, g: Outbreak, wide: Boolean) {
                 if (g.over != null) GameOver(o, g)
                 else {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("actions" to "Actions", "log" to "What happened", "story" to "Story").forEach { (k, n) ->
+                        listOf("actions" to "Actions", "log" to "Log", "story" to "Story").forEach { (k, n) ->
                             if (panel == k) PrimaryButton(n, { panel = k }, Modifier.weight(1f)) else GhostButton(n, { panel = k }, Modifier.weight(1f))
                         }
                     }
@@ -287,7 +287,12 @@ private fun roomRect(r: Room, cell: Float): Rect {
     return Rect(r.col * cell + gap, r.row * cell + gap, (r.col + r.w) * cell - gap, (r.row + r.h) * cell - gap)
 }
 
-private fun centred(g: Outbreak, cell: Float, w: Float, h: Float): Offset {
+/** The whole town centred in the view. */
+private fun centred(g: Outbreak, cell: Float, w: Float, h: Float): Offset =
+    Offset((w - Town.COLS * cell) / 2, (h - Town.ROWS * cell) / 2)
+
+/** Centred on the player's room. */
+private fun onPlayer(g: Outbreak, cell: Float, w: Float, h: Float): Offset {
     val r = roomRect(Town.byId[g.player.room]!!, cell)
     return Offset(w / 2 - r.center.x, h / 2 - r.center.y)
 }
@@ -298,6 +303,8 @@ private fun TownMap(o: OutbreakState, g: Outbreak, picked: String?, onPick: (Str
     val measurer = rememberTextMeasurer()
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf<Offset?>(null) }
+    var viewSize by remember { mutableStateOf(Size.Zero) }
+    var density by remember { mutableStateOf(1f) }
     @Suppress("UNUSED_VARIABLE") val v = o.version
     val gasRooms = g.gasSource?.takeIf { !g.gasShut }?.let { g.roomsWithin(it, g.gasRadius) } ?: emptySet()
     Box(Modifier.fillMaxSize().clip(RoundedCornerShape(0.dp)).background(Color(0xFF3A3A3A))) {
@@ -317,8 +324,9 @@ private fun TownMap(o: OutbreakState, g: Outbreak, picked: String?, onPick: (Str
                     onPick(Town.rooms.firstOrNull { roomRect(it, cell).contains(local) }?.id)
                 }
             }) {
-            val cell = CELL * zoom * density / 2.2f
-            val off = pan ?: centred(g, cell, size.width, size.height)   // start centred on the player
+            val cell = CELL * zoom * this.density / 2.2f
+            viewSize = size; density = this.density
+            val off = pan ?: centred(g, cell, size.width, size.height)   // start with the whole town in view
             translate(off.x, off.y) {
                 // rooms
                 for (r in Town.rooms) {
@@ -382,7 +390,8 @@ private fun TownMap(o: OutbreakState, g: Outbreak, picked: String?, onPick: (Str
                 color = Color.White, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         Row(Modifier.align(Alignment.TopEnd).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            GhostButton("Me", { pan = null })
+            GhostButton("Me", { pan = onPlayer(g, CELL * zoom * density / 2.2f, viewSize.width, viewSize.height) })
+            GhostButton("All", { zoom = 1f; pan = null })
         }
     }
 }

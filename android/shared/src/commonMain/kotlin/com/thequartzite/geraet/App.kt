@@ -49,8 +49,8 @@ import kotlinx.coroutines.delay
 /** Outbreak is Android-only for now (the PC and iPad versions come later). */
 fun visibleScreens() = Screen.entries.filter { it != Screen.OUTBREAK || platform.name == "Android" }
 
-enum class Screen(val title: String, val key: String) {
-    IMAGES("Images", "F1"), STORY("Story", "F2"), CHAT("Chat", "F3"), STITCH("Stitch", "F4"), THREE_D("3D", "F5"), OUTBREAK("Outbreak", "F6"), SETTINGS("Settings", "⚙")
+enum class Screen(val title: String, val key: String, val short: String = title) {
+    IMAGES("Images", "F1"), STORY("Story", "F2"), CHAT("Chat", "F3"), STITCH("Stitch", "F4"), THREE_D("3D", "F5"), OUTBREAK("Outbreak", "F6", "Game"), SETTINGS("Settings", "⚙", "More")
 }
 
 /** First things to do when the app opens (both platforms). */
@@ -151,8 +151,9 @@ private fun BottomNav(current: Screen, onPick: (Screen) -> Unit) {
         visibleScreens().forEach { s ->
             NavigationBarItem(
                 selected = s == current, onClick = { onPick(s) },
-                icon = { Text(p.tab(s.title),
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = if (p.retro) 18.sp else 12.sp), maxLines = 1) },
+                icon = { Text(p.tab(s.short),
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = if (p.retro) 15.sp else 11.sp, letterSpacing = 0.sp),
+                    maxLines = 1, softWrap = false) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = if (p.retro) p.bg else p.text, indicatorColor = if (p.retro) p.text else p.faint,
                     unselectedIconColor = p.dim),
