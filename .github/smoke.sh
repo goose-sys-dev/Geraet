@@ -22,6 +22,9 @@ run() {  # size label
   adb shell am force-stop $PKG
   adb shell am start -W -n $PKG/.MainActivity --es screen OUTBREAK --ez noboot true --ez obdemo true >/dev/null
   sleep 5; shot "$2-OUTBREAK-game"
+  adb shell am force-stop $PKG
+  adb shell am start -W -n $PKG/.MainActivity --es screen OUTBREAK --ez noboot true --ez obdemo true --es obsteps lock,lock,wait,unlock,lock,move,lock,wait,wait,wait >/dev/null
+  sleep 6; shot "$2-OUTBREAK-locks"
   # boot animation once, unskipped
   adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity >/dev/null; sleep 3.5; shot "$2-boot"
 }

@@ -19,7 +19,8 @@ class MainActivity : ComponentActivity() {
             val o = app.outbreak
             o.autoArt = false; o.narrate = false
             o.start()
-            repeat(6) { n -> o.game?.actions()?.let { a -> o.play(a.firstOrNull { it.kind == (if (n % 2 == 0) "move" else "search") } ?: a.last()) } }
+            val kinds = (intent.getStringExtra("obsteps") ?: "move,search,move,search,move,search").split(",")
+            kinds.forEach { k -> o.game?.actions()?.let { a -> o.play(a.firstOrNull { it.kind == k } ?: a.last()) } }
         }
         setContent { GeraetApp(app, start, skipBoot) }
     }
