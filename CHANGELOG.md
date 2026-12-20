@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.7.0
+- **Android: Transform tab** (**TF** in the menu). A viewer for a character's change, stage by stage:
+  - **Stages:** a strip of all five stages; tap one, use **Next stage**, or **Play the whole change**, with a flash and shake at each step.
+  - **Actions** (Blow, Lunge, Dodge, Reset), **events** (Calm, Heat Wave, Blood Moon, Relief) and **moods** (Cool, Smug, Sweet, Pout, Eye roll, Scared, Glare). Each mood is drawn once per stage and kept.
+  - **Speech:** write lines for each stage or have the story AI draft them. They pop up in a speech bubble as the stages play.
+- **Your own characters:** press **+ New character** in the Game or Transform tab, or **Copy & edit** any survivor. Give them a name, role, looks (NovelAI tags), which monster they turn into, an ability and stats. They're playable in Outbreak too.
+- **Full-size stage viewer:** tap any portrait to see every stage full screen. Pinch to zoom, **Save** to your gallery, send one or all stages **to Stitch**, or **Redraw** one you don't like.
+- **Steadier transformations:** each stage is now drawn from the stage before it with the same seed, so a changed survivor no longer flips back to looking human between turns.
+- **Fix:** locking a door could crash the app when the button was tapped twice or after the room had changed. Out-of-date taps are now ignored, and any error shows a message instead of closing the app.
+- The PC and iPad versions don't have these yet.
+
 ## 2.6.0
 - **Android: Outbreak** (the new **Game** tab). A turn-based survival game: werewolves and dragons are loose in town, and their bite is catching.
   - **Survivors:** pick from nine adults, each with their own stats and ability.

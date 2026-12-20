@@ -64,7 +64,7 @@ BIN_NAME = "Geraet"          # the app file
 LEGACY_NAME = "NovelAI Desktop"
 LEGACY_ID = "novelai-desktop"
 LEGACY_BIN = "NovelAI-Desktop"
-VERSION = "2.6.0"
+VERSION = "2.7.0"
 
 # Shown once after updating ("What's new"). Newest first.
 CHANGELOG = [
