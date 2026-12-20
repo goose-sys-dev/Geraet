@@ -345,13 +345,17 @@ fun TransformScreen(app: AppState, wide: Boolean) {
         Gap(12)
     }
     if (wide) Row(Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        StageView(app, fx, Modifier.weight(1f).fillMaxHeight().aspectRatio(0.68f, matchHeightConstraintsFirst = true)) { zoom = true }
+        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+            StageView(app, fx, Modifier.aspectRatio(0.68f)) { zoom = true }
+        }
         Column(Modifier.widthIn(max = 520.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             roster(); controls()
         }
     } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         roster()
-        StageView(app, fx, Modifier.fillMaxWidth().aspectRatio(0.68f)) { zoom = true }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            StageView(app, fx, Modifier.heightIn(max = 460.dp).aspectRatio(0.68f)) { zoom = true }
+        }
         controls()
     }
     if (zoom) StageZoom(app, t.id, tf.path, tf.stage, tf.mood) { zoom = false }
