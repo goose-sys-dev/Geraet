@@ -94,7 +94,8 @@ compose.desktop {
     application {
         mainClass = "com.thequartzite.turncoat.MainKt"
         nativeDistributions {
-            targetFormats(TargetFormat.AppImage)
+            // jpackage only builds for the OS it runs on; the AppImage is made on Linux (the Mac job builds the iPad app).
+            if (System.getProperty("os.name").lowercase().contains("linux")) targetFormats(TargetFormat.AppImage)
             packageName = "Turncoat"
             packageVersion = appVersion
             description = "Turncoat: survival and transformations, drawn with NovelAI"
