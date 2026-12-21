@@ -225,3 +225,11 @@ fun GooseDialog(d: Dialog, onDismiss: () -> Unit) {
 @Composable fun Gap(h: Int = 8) = Spacer(Modifier.size(h.dp))
 @Composable fun HGap(w: Int = 8) = Spacer(Modifier.width(w.dp))
 @Composable fun maxContent() = Modifier.widthIn(max = 720.dp)
+
+/** Retro/soviet/vapor/metro heading treatment, like the desktop's heading_text. */
+fun headingText(base: String, p: Palette): String = when {
+    p.retro -> "> ${base.uppercase()}"
+    p.style == "soviet" -> "★ ${base.uppercase()}"
+    p.style == "metro" -> base.lowercase()
+    else -> base
+}
