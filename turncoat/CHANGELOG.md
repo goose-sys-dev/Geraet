@@ -1,5 +1,8 @@
 # Turncoat changelog
 
+## 1.0.2
+- TF tab on an upright iPad: the picture sits above the controls at a proper size instead of in a narrow column.
+
 ## 1.0.1
 - iPad and wide windows: the TF picture now fills its column.
 - Wording: the picture note in the Game tab points to the picture model in Settings.

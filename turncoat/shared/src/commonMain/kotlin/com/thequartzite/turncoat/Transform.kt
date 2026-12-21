@@ -344,7 +344,10 @@ fun TransformScreen(app: AppState, wide: Boolean) {
         Dim("Tap the picture to see it full size, save it, or send it to Stitch.")
         Gap(12)
     }
-    if (wide) Row(Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    // side by side only when there's room for a decent picture next to the controls (not an upright iPad)
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+    val roomy = wide && maxWidth >= 900.dp
+    if (roomy) Row(Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
             val w = minOf(maxWidth, maxHeight * 0.68f)
             StageView(app, fx, Modifier.width(w).height(w / 0.68f)) { zoom = true }
@@ -355,9 +358,10 @@ fun TransformScreen(app: AppState, wide: Boolean) {
     } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         roster()
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            StageView(app, fx, Modifier.heightIn(max = 460.dp).aspectRatio(0.68f)) { zoom = true }
+            StageView(app, fx, Modifier.heightIn(max = if (wide) 640.dp else 460.dp).aspectRatio(0.68f)) { zoom = true }
         }
         controls()
+    }
     }
     if (zoom) StageZoom(app, t.id, tf.path, tf.stage, tf.mood) { zoom = false }
     if (creating) CharacterEditor(app, null) { creating = false }
