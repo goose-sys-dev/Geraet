@@ -345,8 +345,9 @@ fun TransformScreen(app: AppState, wide: Boolean) {
         Gap(12)
     }
     if (wide) Row(Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-            StageView(app, fx, Modifier.aspectRatio(0.68f)) { zoom = true }
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+            val w = minOf(maxWidth, maxHeight * 0.68f)
+            StageView(app, fx, Modifier.width(w).height(w / 0.68f)) { zoom = true }
         }
         Column(Modifier.widthIn(max = 520.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             roster(); controls()

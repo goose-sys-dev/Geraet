@@ -151,7 +151,7 @@ private fun OutbreakSetup(app: AppState, wide: Boolean) {
         }
         Section("Pictures") {
             CheckRow("Draw survivors and their changes as they happen", o.autoArt) { o.autoArt = it; o.savePrefs() }
-            Dim("Pictures are drawn with NovelAI using your Images settings and kept for next time. Each portrait costs about " +
+            Dim("Pictures are drawn with NovelAI using the picture model in Settings and kept for next time. Each portrait costs about " +
                 "${o.art.costEach(false)} Anlas; each transformation stage about ${o.art.costEach(true)} (Precise Reference keeps them looking like themselves).")
             GhostButton("Draw the whole cast now", { o.drawCast() }, Modifier.fillMaxWidth())
             o.art.current?.let { Dim("Drawing ${it.replace('_', ' ')}… (${o.art.queued.size} to go)") }
