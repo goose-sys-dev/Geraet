@@ -34,10 +34,10 @@ jobs:
             sleep 14
             if ! kill -0 $pid 2>/dev/null; then echo "CRASH on $name" >> ../shots/crash.txt; tail -60 "../shots/$name.log" >> ../shots/crash.txt; fi
             import -window root "../shots/$name.png" || true
-            kill $pid 2>/dev/null; wait $pid 2>/dev/null
+            kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true
             grep -B2 -A30 "Exception" "../shots/$name.log" >> ../shots/crash.txt || true
           }
-          Xvfb :99 -screen 0 1280x860x24 & sleep 2; export DISPLAY=:99
+          Xvfb :99 -screen 0 1440x960x24 & sleep 2; export DISPLAY=:99
           for s in OUTBREAK TRANSFORM STITCH SETTINGS; do shot "pc-$s" --screen $s --noboot; done
           shot pc-OUTBREAK-game --screen OUTBREAK --noboot --obdemo
           shot pc-TRANSFORM-aero --screen TRANSFORM --noboot --theme aero_dark
