@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.0
+- **Outbreak and the Transform viewer have moved to their own app, Turncoat**, on Android, PC (AppImage) and iPad. Get it from this repo's *Turncoat* releases (tagged `turncoat-v…`). The Game and TF tabs are gone from Gerät.
+- Pictures drawn for Outbreak in Gerät aren't carried over; Turncoat draws its own.
+
 ## 2.7.0
 - **Android: Transform tab** (**TF** in the menu). A viewer for a character's change, stage by stage:
   - **Stages:** a strip of all five stages; tap one, use **Next stage**, or **Play the whole change**, with a flash and shake at each step.
