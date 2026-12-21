@@ -34,8 +34,6 @@ class AppState private constructor() {
     val updater by lazy { Updater(this) }
     val local by lazy { LocalEngine(this) }
     val meshy by lazy { MeshyState(this) }
-    val outbreak by lazy { OutbreakState(this) }
-    val tf by lazy { TransformState(this) }
     /** Another screen asks to switch tabs (e.g. Images → 3D). */
     var goTo by mutableStateOf<Screen?>(null)
 

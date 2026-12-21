@@ -14,23 +14,17 @@ adb shell run-as $PKG cp /data/local/tmp/info.json files/3D/20251212-120000_Test
 shot() { adb exec-out screencap -p > "shots/$1.png"; }
 run() {  # size label
   adb shell wm size "$1"; adb shell wm density "$3"; sleep 2
-  for s in IMAGES STORY CHAT STITCH THREE_D OUTBREAK TRANSFORM SETTINGS; do
+  for s in IMAGES STORY CHAT STITCH THREE_D SETTINGS; do
     adb shell am force-stop $PKG
     adb shell am start -W -n $PKG/.MainActivity --es screen $s --ez noboot true >/dev/null
     sleep 5; shot "$2-$s"
   done
-  adb shell am force-stop $PKG
-  adb shell am start -W -n $PKG/.MainActivity --es screen OUTBREAK --ez noboot true --ez obdemo true >/dev/null
-  sleep 5; shot "$2-OUTBREAK-game"
-  adb shell am force-stop $PKG
-  adb shell am start -W -n $PKG/.MainActivity --es screen OUTBREAK --ez noboot true --ez obdemo true --es obsteps lock,lock,wait,unlock,lock,move,lock,wait,wait,wait >/dev/null
-  sleep 6; shot "$2-OUTBREAK-locks"
   # boot animation once, unskipped
   adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity >/dev/null; sleep 3.5; shot "$2-boot"
 }
 run 1080x2400 phone 420
 for t in aero aero_dark metro soviet vapor; do
-  for s in IMAGES THREE_D OUTBREAK TRANSFORM SETTINGS; do
+  for s in IMAGES THREE_D SETTINGS; do
     adb shell am force-stop $PKG
     adb shell am start -W -n $PKG/.MainActivity --es screen $s --ez noboot true --es theme $t >/dev/null
     sleep 4; shot "theme-$t-$s"
