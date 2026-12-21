@@ -1,0 +1,6 @@
+total 48
+drwxrwx---   5 runner  _analyticsusers    160 Dec 21 07:19 .
+drwx------+ 13 runner  staff              416 Dec 21 07:13 ..
+drwxrwx---   2 runner  _analyticsusers     64 Dec 15 03:57 Retired
+-rw-------@  1 runner  _analyticsusers  11067 Dec 21 07:19 TypeToSiriWidgetExtension-2026-12-21-071956.000.ips
+-rw-------@  1 runner  _analyticsusers  11059 Dec 21 07:19 TypeToSiriWidgetExtension-2026-12-21-071956.ips
