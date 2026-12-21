@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Geraet" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#020904</item>
+        <item name="android:statusBarColor">#020904</item>
+        <item name="android:navigationBarColor">#020904</item>
+        <item name="android:windowSplashScreenBackground">#020904</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#EBE7DF</item>
+    </style>
+</resources>

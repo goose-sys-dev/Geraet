@@ -1,0 +1,62 @@
+name: Turncoat build
+
+# Turncoat (turncoat/): builds the Android debug APK, runs the unit tests, builds the PC app
+# and screenshots it under a virtual display (shots go to the turncoat-shots branch).
+# Manual only, to save Actions minutes.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: turncoat
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Android build + unit tests, PC build
+        run: ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest :shared:createDistributable
+      - name: PC screenshots
+        run: |
+          sudo apt-get install -yq xvfb imagemagick x11-utils >/dev/null
+          bin=$(find shared/build/compose/binaries -path "*/bin/Turncoat" -type f | head -1); echo "$bin"
+          mkdir -p ../shots; : > ../shots/crash.txt
+          export SKIKO_RENDER_API=SOFTWARE HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
+          shot() {  # name, args...
+            local name=$1; shift
+            "$bin" "$@" > "../shots/$name.log" 2>&1 & pid=$!
+            sleep 14
+            if ! kill -0 $pid 2>/dev/null; then echo "CRASH on $name" >> ../shots/crash.txt; tail -60 "../shots/$name.log" >> ../shots/crash.txt; fi
+            import -window root "../shots/$name.png" || true
+            kill $pid 2>/dev/null; wait $pid 2>/dev/null
+            grep -B2 -A30 "Exception" "../shots/$name.log" >> ../shots/crash.txt || true
+          }
+          Xvfb :99 -screen 0 1280x860x24 & sleep 2; export DISPLAY=:99
+          for s in OUTBREAK TRANSFORM STITCH SETTINGS; do shot "pc-$s" --screen $s --noboot; done
+          shot pc-OUTBREAK-game --screen OUTBREAK --noboot --obdemo
+          shot pc-TRANSFORM-aero --screen TRANSFORM --noboot --theme aero_dark
+          shot pc-boot
+          ls -la ../shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: turncoat-debug-apk
+          path: turncoat/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
+      - name: Publish screenshots
+        if: always()
+        working-directory: shots
+        run: |
+          git init -q && git checkout -q -b turncoat-shots
+          git config user.name "TheQuartzite"; git config user.email "112353294+TheQuartzite@users.noreply.github.com"
+          git add -A && git commit -qm "turncoat pc ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" turncoat-shots
+      - name: Fail on crash
+        if: always()
+        run: test ! -s ../shots/crash.txt
