@@ -1,0 +1,6 @@
+ipad-OUTBREAK: com.thequartzite.turncoat: 7287
+ipad-TRANSFORM: com.thequartzite.turncoat: 8487
+ipad-STITCH: com.thequartzite.turncoat: 9063
+ipad-SETTINGS: com.thequartzite.turncoat: 9643
+ipad-TRANSFORM-aero: com.thequartzite.turncoat: 10221
+ipad-boot: com.thequartzite.turncoat: 10814
