@@ -24,7 +24,7 @@ jobs:
         run: ./gradlew --no-daemon --stacktrace assembleDebug testDebugUnitTest :shared:createDistributable
       - name: PC screenshots
         run: |
-          sudo apt-get install -yq xvfb imagemagick x11-utils >/dev/null
+          mkdir -p ../shots; sudo apt-get update -q >/dev/null; sudo apt-get install -yq xvfb imagemagick x11-utils >/dev/null
           bin=$(find shared/build/compose/binaries -path "*/bin/Turncoat" -type f | head -1); echo "$bin"
           mkdir -p ../shots; : > ../shots/crash.txt
           export SKIKO_RENDER_API=SOFTWARE HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
@@ -51,8 +51,9 @@ jobs:
           if-no-files-found: ignore
       - name: Publish screenshots
         if: always()
-        working-directory: shots
+        working-directory: .
         run: |
+          mkdir -p shots && cd shots
           git init -q && git checkout -q -b turncoat-shots
           git config user.name "TheQuartzite"; git config user.email "112353294+TheQuartzite@users.noreply.github.com"
           git add -A && git commit -qm "turncoat pc ${GITHUB_SHA::7}"
