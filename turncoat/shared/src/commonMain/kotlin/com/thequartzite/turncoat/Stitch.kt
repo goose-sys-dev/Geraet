@@ -100,7 +100,7 @@ fun StitchScreen(app: AppState, wide: Boolean) {
 
     val list = @Composable {
         Heading("Images to stitch")
-        if (s.items.isEmpty()) Dim("On the Images tab use More ▾ → Send to Stitch, or add pictures from your gallery.")
+        if (s.items.isEmpty()) Dim("In the Game or TF tab, tap a portrait and press To Stitch, or add pictures from your gallery.")
         s.items.forEachIndexed { i, it ->
             Row(Modifier.fillMaxWidth().border(1.dp, p.faint).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 it.thumb?.let { t -> Image(t, null, Modifier.size(52.dp), contentScale = ContentScale.Crop) }
