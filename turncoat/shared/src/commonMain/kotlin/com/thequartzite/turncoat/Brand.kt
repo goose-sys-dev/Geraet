@@ -1,6 +1,8 @@
 package com.thequartzite.turncoat
 
 import androidx.compose.ui.draw.clip
+import com.thequartzite.turncoat.res.Res
+import com.thequartzite.turncoat.res.icon
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -57,7 +59,7 @@ fun DrawScope.drawUnit(small: Boolean, phosphor: Color = BrandColors.phosphor, b
 
 @Composable
 fun UnitLogo(size: Dp, modifier: Modifier = Modifier) {
-    androidx.compose.foundation.Image(org.jetbrains.compose.resources.painterResource(com.thequartzite.turncoat.res.Res.drawable.icon),
+    androidx.compose.foundation.Image(org.jetbrains.compose.resources.painterResource(Res.drawable.icon),
         "Turncoat", modifier.size(size).clip(androidx.compose.foundation.shape.RoundedCornerShape(size / 5)))
 }
 
